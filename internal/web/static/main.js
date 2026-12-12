@@ -69,7 +69,7 @@ const rewind = new Rewind({
     feed.rewind(0);
     timeline.refresh();
   },
-  failed: (text) => ($('past-what').textContent = text),
+  failed: look,
 }, tablesOf);
 let settle;
 
@@ -98,7 +98,8 @@ function look(moment) {
   const now = timeline.now();
   $('then').textContent = clockText(moment.time, now);
   $('past-when').textContent = `${clockText(moment.time, now)}, ${agoText(now - moment.time)}.`;
-  if (moment.text) $('past-what').textContent = `Last thing that had happened: ${moment.text}.`;
+  if (moment.problem) $('past-what').textContent = moment.problem;
+  else if (moment.text) $('past-what').textContent = `Last thing that had happened: ${moment.text}.`;
 }
 look(null);
 setInterval(() => rewind.past && look(rewind.past), 1000);

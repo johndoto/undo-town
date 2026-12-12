@@ -360,36 +360,46 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 
 // history lists records, newest first: /api/history?before=120&limit=50&min=5
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
-	before, _ := strconv.ParseUint(r.FormValue("before"), 10, 64)
+	olderThan, _ := strconv.ParseUint(r.FormValue("before"), 10, 64)
 	limit, _ := strconv.Atoi(r.FormValue("limit"))
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
 	minRows, _ := strconv.Atoi(r.FormValue("min"))
-	recs, err := s.store.List(before, limit, minRows)
+	recs, err := s.store.List(olderThan, limit, minRows)
 	if err != nil {
 		s.log.Error("listing history", "reason", err)
 		http.Error(w, "The history couldn't be read.", http.StatusInternalServerError)
 		return
 	}
 	out := make([]jsonRecord, 0, len(recs))
-	// Buildings that are gone by now are called what they were called before the
-	// oldest record in the list. That is looked up once, and only if it's needed.
-	old := sync.OnceValue(func() *history.State {
-		st, err := s.store.StateAt(max(recs[len(recs)-1].Seq, 2) - 1)
-		if err != nil {
-			s.log.Error("looking up old names", "reason", err)
-			return &history.State{}
-		}
-		return st
-	})
+	// Buildings that are gone by now are called what they were called at the end of
+	// this list, or else before it began. Those two moments are only rebuilt if they
+	// are needed.
+	then := func(seq uint64) func() *history.State {
+		return sync.OnceValue(func() *history.State {
+			st, err := s.store.StateAt(seq)
+			if err != nil {
+				s.log.Error("looking up old names", "reason", err)
+				return &history.State{}
+			}
+			return st
+		})
+	}
+	var after, before func() *history.State
+	if len(recs) > 0 {
+		after, before = then(recs[0].Seq), then(max(recs[len(recs)-1].Seq, 2)-1)
+	}
 	for _, rec := range recs {
 		look := s.lookup(rec.Seq)
 		look.Building = func(id string) string {
 			if name := s.buildingName(id); name != "" {
 				return name
 			}
-			return nameIn(old(), id)
+			if name := nameIn(after(), id); name != "" {
+				return name
+			}
+			return nameIn(before(), id)
 		}
 		out = append(out, s.describe(rec, look, 100))
 	}

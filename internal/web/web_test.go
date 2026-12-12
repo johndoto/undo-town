@@ -423,4 +423,17 @@ func TestOldEntriesKnowLostBuildings(t *testing.T) {
 	if len(list) != 3 || !strings.Contains(list[0].Text, "7 Acorn Street") {
 		t.Errorf("%+v", list[0].Text)
 	}
+	// Also when the building is already gone at the top of the list.
+	res, err = http.Get(srv.URL + "/api/history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	list = nil
+	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 4 || !strings.Contains(list[1].Text, "7 Acorn Street") {
+		t.Errorf("%+v", list)
+	}
 }

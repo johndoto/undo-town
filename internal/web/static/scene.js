@@ -95,6 +95,8 @@ export class Scene {
       for (const [key, row] of held[name]) if (!want.has(key)) this.drop(name, row, name === 'people' ? settled : quiet);
       for (const row of want.values()) this.put(name, row, name === 'people' ? settled : quiet);
     }
+    // What people were saying belongs to another time.
+    if (settled) this.folk.bubbles = [];
     if (!quiet) return;
     // Whatever was still falling, sinking or on its way has to be done with it too.
     const past = performance.now() - 9999;

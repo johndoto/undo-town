@@ -57,7 +57,7 @@ beforeEach(() => {
   rewind = new Rewind({
     show: (tables, moment, quiet) => shown.push([tables, moment.seq, quiet]),
     live: () => (lives += 1),
-    failed: (text) => failures.push(text),
+    failed: (moment) => failures.push(moment.problem),
   }, (state) => `town ${state.seq}`);
 });
 const state = (seq, more) => ({ seq, time: seq * 1000, last: { text: `change ${seq}` }, ...more });
@@ -110,4 +110,5 @@ test('a moment that cannot be had is said, and the next one works', async () => 
   rewind.to(4000);
   await asked[1].answer(state(4));
   assert.equal(shown.length, 1);
+  assert.equal(rewind.past.problem, undefined);
 });

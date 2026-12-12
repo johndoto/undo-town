@@ -4,7 +4,7 @@ import * as art from './sprites.js';
 
 const PAGE = 50;
 const KEEP = 150; // entries kept in the page while the list is at the top
-const BIG = 5; // rows touched before an entry stands out
+export const BIG = 5; // rows touched before an entry stands out
 
 // el makes an element. Text always goes in as text, never as HTML, because any of
 // it may have been typed by somebody in psql.

@@ -5,7 +5,7 @@ export class Rewind {
   // on = {
   //   show(tables, moment, quiet)  a moment has arrived, and should be shown
   //   live()                       back to now
-  //   failed(text)                 a moment couldn't be had
+  //   failed(moment)               it couldn't be had, and moment.problem says why
   // }
   constructor(on, tablesOf) {
     this.on = on;
@@ -61,8 +61,10 @@ export class Rewind {
         this.past = { time: newer ?? time ?? state.time, seq: state.seq, text: state.last?.text ?? '' };
         this.on.show(this.tablesOf(state), this.past, Boolean(quiet));
       } catch (err) {
+        if (turn !== this.turn || !this.past) continue; // in the live town the status at the top says it
         // fetch itself throws a TypeError, with a text that says little.
-        if (turn === this.turn) this.on.failed(err instanceof TypeError ? "The recorder doesn't answer. Is it still running?" : err.message);
+        this.past = { ...this.past, problem: err instanceof TypeError ? "The recorder doesn't answer. Is it still running?" : err.message };
+        this.on.failed(this.past);
       }
     }
     this.busy = false;

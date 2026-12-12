@@ -1,5 +1,5 @@
 // The slider under the town: what happened when, and which moment is in view.
-import { el } from './feed.js';
+import { BIG, el } from './feed.js';
 
 const PAUSE = 0.025; // how much of the width a long pause gets, however long it was
 const MINUTE = 60_000;
@@ -228,11 +228,12 @@ export class Timeline {
       if (m.time < axis.from || m.time > axis.to) continue;
       const x = Math.round(axis.x(m.time) * w);
       const tall = Math.round(room * Math.min(1, 0.5 + 0.5 * (Math.log1p(m.rows) / Math.log1p(60))));
+      const half = m.rows >= BIG ? 2 : 1;
       g.fillStyle = '#231a29';
-      g.fillRect(x - 2, base - tall - 1, 5, tall + 1);
-      g.globalAlpha = x > at + 1 ? 0.75 : 1;
+      g.fillRect(x - half - 1, base - tall - 1, half * 2 + 3, tall + 1);
+      g.globalAlpha = x > at + 1 ? 0.85 : 1;
       g.fillStyle = COLOURS[m.kind];
-      g.fillRect(x - 1, base - tall, 3, tall);
+      g.fillRect(x - half, base - tall, half * 2 + 1, tall);
       g.globalAlpha = 1;
     }
     this.drawTimes(g, axis, w, h);
