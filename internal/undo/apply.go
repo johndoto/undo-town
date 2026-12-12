@@ -17,7 +17,7 @@ import (
 	"undo-town/internal/recorder"
 )
 
-// Undoer takes back transactions in the live database.
+// Undoer takes back transactions, and puts back rows and tables, in the live database.
 type Undoer struct {
 	url   string
 	store *history.Store
@@ -30,6 +30,7 @@ func New(url string, store *history.Store) *Undoer { return &Undoer{url: url, st
 type Result struct {
 	Changes []history.Change // what was done to the database, in order
 	Left    []describe.Left  // what was not, and why
+	Label   string           // how it is signed in the history, if anything was done
 }
 
 // Problem is an error that can be shown to the visitor as it is. When one is
@@ -43,10 +44,23 @@ const (
 	notData  = Problem("Only changes to the tables can be undone.")
 	otherDB  = Problem("That change was made in another database, before this one.")
 	busy     = Problem("Somebody else is working on the same rows and hasn't committed yet. Try again in a moment.")
+
+	noSuchRow   = Problem("There is no such row in the history.")
+	noSuchTable = Problem("There was no such table on record at that moment.")
+	noMoment    = Problem("There is no such moment in the history.")
+	otherDBThen = Problem("That moment belongs to another database, before this one.")
+	untouched   = Problem("That change didn't touch this row.")
+	notYet      = Problem("It wasn't there at that moment, so there is nothing to put back.")
 )
 
 // Undo takes back the transaction in record seq, and keeps what came after it.
 func (u *Undoer) Undo(ctx context.Context, seq uint64) (*Result, error) {
+	return u.undo(ctx, seq, "", nil)
+}
+
+// undo takes back a whole transaction or, if a table is given, only what it did to
+// one row of it.
+func (u *Undoer) undo(ctx context.Context, seq uint64, table string, key []string) (*Result, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if seq == 0 || seq > u.store.Last() {
@@ -70,14 +84,44 @@ func (u *Undoer) Undo(ctx context.Context, seq uint64) (*Result, error) {
 		rec = expand(rec, before)
 	}
 	steps := net(rec, u.store.Tables(seq))
+	var row history.Row
+	if table != "" {
+		t := u.store.Tables(seq)[table]
+		if t == nil {
+			return nil, noSuchTable
+		}
+		if row = t.ByKey(key); row == nil {
+			return nil, noSuchRow
+		}
+	}
 
+	return u.run(ctx, seq, func(conn *pgx.Conn, j *job) ([]history.Change, error) {
+		j.sign = history.UndoLabel
+		mine := steps
+		if table != "" {
+			if mine = j.family(steps, table, row); len(mine) == 0 {
+				return nil, untouched
+			}
+			if len(mine) < len(steps) {
+				j.sign = history.RowUndoLabel
+			}
+		}
+		return u.takeBack(ctx, conn, j, mine)
+	})
+}
+
+// work finds out what has to be done, within the transaction in which it will be done.
+type work func(conn *pgx.Conn, j *job) ([]history.Change, error)
+
+// run carries out some work that goes back to record seq.
+func (u *Undoer) run(ctx context.Context, seq uint64, do work) (*Result, error) {
 	conn, err := recorder.Connect(ctx, u.url, "undo-town undo")
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	for try := 1; ; try++ {
-		res, err := u.attempt(ctx, conn, seq, steps)
+		res, err := u.attempt(ctx, conn, seq, do)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) {
 			switch {
@@ -91,15 +135,16 @@ func (u *Undoer) Undo(ctx context.Context, seq uint64) (*Result, error) {
 	}
 }
 
-// job is one undo in progress, within one database transaction.
+// job is one undo or restore in progress, within one database transaction.
 type job struct {
 	conn   *pgconn.PgConn
 	tables map[string]*history.Table // as they were when the change was made
 	links  []link
+	sign   func(seq uint64, partly bool, left string) string // makes the label
 	res    Result
 }
 
-func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, steps []step) (*Result, error) {
+func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, do work) (*Result, error) {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -117,9 +162,40 @@ func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, steps 
 	if j.links, err = findLinks(ctx, conn); err != nil {
 		return nil, err
 	}
-	if steps, err = u.usable(ctx, conn, j, steps); err != nil {
+	todo, err := do(conn, j)
+	if err != nil {
 		return nil, err
 	}
+	if err := j.apply(ctx, todo); err != nil {
+		return nil, err
+	}
+	if len(j.res.Changes) == 0 {
+		return &j.res, nil
+	}
+	if err := j.moveSequences(ctx, conn); err != nil {
+		return nil, err
+	}
+	// Sign it, so that the history knows what this was and what was left alone.
+	j.res.Label = j.sign(seq, describe.Missing(j.res.Left), describe.LeftAlone(j.res.Left, describe.Lookup{Table: func(n string) *history.Table { return j.tables[n] }}))
+	if _, err := tx.Exec(ctx, "SELECT pg_logical_emit_message(true, $1, $2)", recorder.LabelPrefix, j.res.Label); err != nil {
+		return nil, err
+	}
+	return &j.res, tx.Commit(ctx)
+}
+
+// takeBack compares what a transaction did with how things are now, and returns what
+// can be put back.
+func (u *Undoer) takeBack(ctx context.Context, conn *pgx.Conn, j *job, steps []step) ([]history.Change, error) {
+	why, err := u.unusable(ctx, conn, j)
+	if err != nil {
+		return nil, err
+	}
+	steps = slices.DeleteFunc(slices.Clone(steps), func(s step) bool {
+		if why[s.table] != "" {
+			j.res.Left = append(j.res.Left, describe.Left{Table: s.table, Row: s.any(), Reason: why[s.table]})
+		}
+		return why[s.table] != ""
+	})
 
 	// Look at the rows as they are, and lock them so that they stay that way.
 	now, err := j.lockRows(ctx, steps)
@@ -143,26 +219,12 @@ func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, steps 
 			j.res.Left = append(j.res.Left, *left)
 		}
 	}
-	if err := j.apply(ctx, todo); err != nil {
-		return nil, err
-	}
-	if len(j.res.Changes) == 0 {
-		return &j.res, nil
-	}
-	if err := j.moveSequences(ctx, conn); err != nil {
-		return nil, err
-	}
-	// Sign it, so that the history knows what this was and what was left alone.
-	left := describe.LeftAlone(j.res.Left, describe.Lookup{Table: func(n string) *history.Table { return j.tables[n] }})
-	if _, err := tx.Exec(ctx, "SELECT pg_logical_emit_message(true, $1, $2)", recorder.LabelPrefix, history.UndoLabel(seq, describe.Missing(j.res.Left), left)); err != nil {
-		return nil, err
-	}
-	return &j.res, tx.Commit(ctx)
+	return todo, nil
 }
 
-// usable drops the steps for tables that are gone, renamed or reshaped, or that
-// the recorder has given up on.
-func (u *Undoer) usable(ctx context.Context, conn *pgx.Conn, j *job, steps []step) ([]step, error) {
+// unusable names the tables that are gone, renamed or reshaped, or that the recorder
+// has given up on, and says which.
+func (u *Undoer) unusable(ctx context.Context, conn *pgx.Conn, j *job) (map[string]describe.Reason, error) {
 	live, _, err := recorder.FindTables(ctx, conn)
 	if err != nil {
 		return nil, err
@@ -180,15 +242,7 @@ func (u *Undoer) usable(ctx context.Context, conn *pgx.Conn, j *job, steps []ste
 			}
 		}
 	})
-	var out []step
-	for _, s := range steps {
-		if w := why[s.table]; w != "" {
-			j.res.Left = append(j.res.Left, describe.Left{Table: s.table, Row: s.any(), Reason: w})
-		} else {
-			out = append(out, s)
-		}
-	}
-	return out, nil
+	return why, nil
 }
 
 // link is a foreign key: rows of child belong to rows of parent.
@@ -299,18 +353,23 @@ func (j *job) lockRows(ctx context.Context, steps []step) ([]history.Row, error)
 				out = append(out, nil)
 				continue
 			}
-			row := make(history.Row, len(r.Rows[0]))
-			for i, v := range r.Rows[0] {
-				if v == nil {
-					row[i] = history.Null
-				} else {
-					row[i] = history.Text(string(v))
-				}
-			}
-			out = append(out, row)
+			out = append(out, rowFrom(r.Rows[0]))
 		}
 	}
 	return out, nil
+}
+
+// rowFrom reads the values of one row in an answer from Postgres.
+func rowFrom(values [][]byte) history.Row {
+	row := make(history.Row, len(values))
+	for i, v := range values {
+		if v == nil {
+			row[i] = history.Null
+		} else {
+			row[i] = history.Text(string(v))
+		}
+	}
+	return row
 }
 
 // backUnderOldKey finds the rows whose primary key was changed and that have their
