@@ -1,0 +1,146 @@
+// Package history is the memory of Undo Town: every committed change to the
+// database, kept in plain files on disk.
+//
+// It has three ideas in it, one per file pair:
+//
+//   - record.go, codec.go: a Record is one committed transaction. Whole
+//     transactions are the unit of storage, so half of one can never be seen.
+//   - segment.go, snapshot.go: records are appended to segment files, each
+//     with a checksum. Now and then the full contents of every table are saved
+//     as a snapshot, so that looking back doesn't mean starting from the start.
+//   - state.go, store.go: replaying records over a snapshot gives the tables as
+//     they were after any record.
+package history
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Value is one column of one row, in the text form Postgres uses. Keeping text
+// means the recorder never has to understand a type to store it faithfully.
+type Value struct {
+	Text string
+	Null bool
+}
+
+// Text makes a non-null Value.
+func Text(s string) Value { return Value{Text: s} }
+
+// Null is the SQL NULL.
+var Null = Value{Null: true}
+
+// Row holds one value per column, in the table's column order.
+type Row []Value
+
+// Column describes one column of a recorded table.
+type Column struct {
+	Name string
+	Type string // as Postgres prints it, for example "timestamp with time zone"
+	OID  uint32 // the type's id, which the change feed sends
+	Mod  int32  // the type's modifier, such as the 20 in varchar(20)
+}
+
+// Table describes a recorded table. Key lists the positions of the primary key
+// columns, because a change is matched to its row by primary key.
+type Table struct {
+	Name    string
+	Columns []Column
+	Key     []int
+}
+
+// KeyOf builds a map key from a row's primary key values. Each part is prefixed
+// with its length so that ("ab","c") and ("a","bc") stay different.
+func (t *Table) KeyOf(row Row) string {
+	var b strings.Builder
+	for _, i := range t.Key {
+		if i < len(row) {
+			fmt.Fprintf(&b, "%d:%s", len(row[i].Text), row[i].Text)
+		}
+	}
+	return b.String()
+}
+
+// Op says what a Change did.
+type Op byte
+
+const (
+	Insert   Op = 'I'
+	Update   Op = 'U'
+	Delete   Op = 'D'
+	Truncate Op = 'T'
+)
+
+func (o Op) String() string {
+	switch o {
+	case Insert:
+		return "insert"
+	case Update:
+		return "update"
+	case Delete:
+		return "delete"
+	case Truncate:
+		return "truncate"
+	}
+	return fmt.Sprintf("op(%d)", byte(o))
+}
+
+// Change is what happened to one row, or to a whole table for a Truncate.
+type Change struct {
+	Table string
+	Op    Op
+	Old   Row // the row before: updates and deletes
+	New   Row // the row after: inserts and updates
+
+	// Removed is the number of rows a Truncate emptied out. Postgres only says
+	// "this table was truncated", so the store counts them itself. The rows can
+	// be rebuilt from the records before this one.
+	Removed int
+}
+
+// Kind says what a Record is.
+type Kind byte
+
+const (
+	// Txn is one committed transaction.
+	Txn Kind = 1
+	// Start marks the place where recording began, or began again after a gap.
+	// A snapshot with the same number holds the tables at that moment.
+	Start Kind = 2
+	// Stopped says that one table is no longer recorded, and why.
+	Stopped Kind = 3
+	// Position only notes how far the change feed has been read, so that
+	// Postgres can throw away log we have no more use for. It is never listed.
+	Position Kind = 4
+)
+
+func (k Kind) String() string {
+	switch k {
+	case Txn:
+		return "change"
+	case Start:
+		return "start"
+	case Stopped:
+		return "stopped"
+	case Position:
+		return "position"
+	}
+	return fmt.Sprintf("kind(%d)", byte(k))
+}
+
+// Record is one entry in the history.
+type Record struct {
+	Seq  uint64 // 1, 2, 3 ... with no holes, so a lost record would show
+	Kind Kind
+	LSN  uint64    // where this ended in Postgres's log. Never goes backwards except at a Start.
+	Time time.Time // commit time, to the microsecond
+
+	XID     uint32   // Txn: the Postgres transaction id
+	Label   string   // Txn: a note the writer attached with pg_logical_emit_message
+	Changes []Change // Txn: in the order they happened
+
+	Table string // Stopped: which table
+	Note  string // Start and Stopped: the reason, in plain words
+	Gap   bool   // Start: true if changes before this point may be missing
+}
