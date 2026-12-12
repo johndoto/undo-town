@@ -25,7 +25,7 @@ import (
 // its checksum is wrong, and it gets cut off when the store is next opened.
 const (
 	segmentMagic  = "UNDOLOG1"
-	snapshotMagic = "UNDOSNP1"
+	snapshotMagic = "UNDOSNP2"
 	headerSize    = 8
 	frameHeader   = 8
 )

@@ -15,8 +15,8 @@ var when = time.Date(2030, 5, 6, 7, 8, 9, 0, time.UTC)
 
 func testDecoder() *decoder {
 	return newDecoder(history.NewState("sys", []history.Table{
-		{Name: "houses", Key: []int{0}, Columns: []history.Column{{Name: "id", OID: 20, Mod: -1}, {Name: "roof", OID: 25, Mod: -1}}},
-		{Name: "trees", Key: []int{0}, Columns: []history.Column{{Name: "id", OID: 20, Mod: -1}}},
+		{ID: 1, Name: "houses", Key: []int{0}, Columns: []history.Column{{Name: "id", OID: 20, Mod: -1}, {Name: "roof", OID: 25, Mod: -1}}},
+		{ID: 2, Name: "trees", Key: []int{0}, Columns: []history.Column{{Name: "id", OID: 20, Mod: -1}}},
 	}))
 }
 
@@ -126,6 +126,43 @@ func TestNewShapeStopsOnlyThatTable(t *testing.T) {
 	}
 	if again := feed(t, d, 1000, beginMsg, relation(1, "houses", "id", "roof")); len(again) != 0 {
 		t.Fatal("a stopped table must stay stopped")
+	}
+}
+
+func TestRenamedOrMovedTableIsStopped(t *testing.T) {
+	moved := relation(2, "trees", "id")
+	moved.Namespace = "attic"
+	both := relation(2, "bushes", "id")
+	both.Namespace = "attic"
+	stranger := relation(9, "trees", "id")
+	taken := relation(2, "houses", "id") // must not be mistaken for the other recorded table
+	for want, m := range map[string]*pglogrepl.RelationMessage{
+		`it was renamed to "bushes"`:                                 relation(2, "bushes", "id"),
+		`it was moved to the schema "attic"`:                         moved,
+		`it was moved to the schema "attic" and renamed to "bushes"`: both,
+		`it was renamed to "houses"`:                                 taken,
+		`another table has taken its name`:                           stranger,
+	} {
+		d := testDecoder()
+		got := feed(t, d, 500, beginMsg, m,
+			&pglogrepl.DeleteMessage{RelationID: m.RelationID, OldTuple: tuple("9")},
+			relation(1, "houses", "id", "roof"),
+			&pglogrepl.InsertMessage{RelationID: 1, Tuple: tuple("5", "red")},
+			commitMsg)
+		if len(got) != 2 || got[0].Kind != history.Stopped || got[0].Table != "trees" || got[0].Note != want || got[0].LSN != 500 {
+			t.Errorf("want %q, got %+v", want, got)
+			continue
+		}
+		if len(got[1].Changes) != 1 || got[1].Changes[0].Table != "houses" {
+			t.Errorf("the other tables should go on: %+v", got[1])
+		}
+		if again := feed(t, d, 1000, beginMsg, m, relation(2, "trees", "id")); len(again) != 0 {
+			t.Errorf("announced twice: %+v", again[0])
+		}
+	}
+	// A published table that was never recorded isn't news.
+	if got := feed(t, testDecoder(), 500, beginMsg, relation(9, "clouds", "id")); len(got) != 0 {
+		t.Errorf("got %+v", got[0])
 	}
 }
 

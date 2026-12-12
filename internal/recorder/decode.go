@@ -27,15 +27,17 @@ const LabelPrefix = "undo-town"
 // columns, and again whenever those columns have changed.
 type decoder struct {
 	tables  map[string]*history.Table // the shapes we are recording
+	ids     map[uint32]string         // Postgres's table number to the name we record it under
 	stopped map[string]bool           // tables we gave up on
-	names   map[uint32]string         // relation id to table name; "" means ignore
+	names   map[uint32]string         // the tables described in this session; "" means ignore
 	txn     *history.Record           // the transaction being received, if any
 }
 
 func newDecoder(st *history.State) *decoder {
-	d := &decoder{tables: map[string]*history.Table{}, stopped: map[string]bool{}, names: map[uint32]string{}}
+	d := &decoder{tables: map[string]*history.Table{}, ids: map[uint32]string{}, stopped: map[string]bool{}, names: map[uint32]string{}}
 	for name, t := range st.Tables {
 		d.tables[name] = &t.Table
+		d.ids[t.ID] = name
 		d.stopped[name] = t.Stopped != ""
 	}
 	return d
@@ -43,7 +45,7 @@ func newDecoder(st *history.State) *decoder {
 
 // handle takes the next message. It returns the records that are ready to store:
 // usually none, one transaction at a Commit, and a Stopped record as soon as a
-// table turns out to have a new shape.
+// table turns out to have a new shape or a new name.
 func (d *decoder) handle(msg pglogrepl.Message, lastLSN uint64) ([]*history.Record, error) {
 	switch m := msg.(type) {
 	case *pglogrepl.BeginMessage:
@@ -83,25 +85,52 @@ func (d *decoder) handle(msg pglogrepl.Message, lastLSN uint64) ([]*history.Reco
 	return nil, nil
 }
 
+// relation learns which table a number stands for. A table is recognised by that
+// number and not by its name, because names can change, and a name that was given
+// up can be taken by another table.
 func (d *decoder) relation(m *pglogrepl.RelationMessage, lastLSN uint64) []*history.Record {
-	name := m.RelationName
-	t := d.tables[name]
-	if m.Namespace != "public" || t == nil || d.stopped[name] {
-		d.names[m.RelationID] = ""
+	d.names[m.RelationID] = ""
+	name, ours := d.ids[m.RelationID]
+	var why string
+	switch {
+	case ours:
+		if why = nameChange(name, m); why == "" {
+			why = shapeChange(d.tables[name], m)
+		}
+	case m.Namespace == "public" && d.tables[m.RelationName] != nil:
+		name, why = m.RelationName, "another table has taken its name"
+	default:
+		return nil // published, but never recorded
+	}
+	if d.stopped[name] {
 		return nil
 	}
-	why := shapeChange(t, m)
 	if why == "" {
 		d.names[m.RelationID] = name
 		return nil
 	}
-	d.names[m.RelationID] = ""
 	d.stopped[name] = true
 	r := &history.Record{Kind: history.Stopped, LSN: lastLSN, Table: name, Note: why}
 	if d.txn != nil {
 		r.Time = d.txn.Time
 	}
 	return []*history.Record{r}
+}
+
+// nameChange says how a table's name or schema differs from the recorded one, or
+// returns "" if it is still the same.
+func nameChange(name string, m *pglogrepl.RelationMessage) string {
+	var parts []string
+	if m.Namespace != "public" {
+		parts = append(parts, fmt.Sprintf("moved to the schema \"%s\"", m.Namespace))
+	}
+	if m.RelationName != name {
+		parts = append(parts, fmt.Sprintf("renamed to \"%s\"", m.RelationName))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "it was " + strings.Join(parts, " and ")
 }
 
 // shapeChange compares the columns Postgres is about to send with the ones we

@@ -14,7 +14,7 @@ import (
 var t0 = time.Date(2030, 1, 2, 3, 4, 5, 678000, time.UTC)
 
 func houses() Table {
-	return Table{Name: "houses", Key: []int{0}, Columns: []Column{
+	return Table{ID: 16385, Name: "houses", Key: []int{0}, Columns: []Column{
 		{Name: "id", Type: "bigint", OID: 20, Mod: -1},
 		{Name: "roof", Type: "text", OID: 25, Mod: -1},
 		{Name: "note", Type: "text", OID: 25, Mod: -1},

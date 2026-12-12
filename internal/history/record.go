@@ -45,6 +45,7 @@ type Column struct {
 // Table describes a recorded table. Key lists the positions of the primary key
 // columns, because a change is matched to its row by primary key.
 type Table struct {
+	ID      uint32 // Postgres's own number for it, which stays the same when it is renamed
 	Name    string
 	Columns []Column
 	Key     []int

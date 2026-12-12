@@ -31,7 +31,7 @@ var plainText = map[string]string{
 //     never break it, so it is left alone.
 func findTables(ctx context.Context, conn *pgx.Conn) (tables []history.Table, skipped []string, err error) {
 	rows, err := conn.Query(ctx, `
-		SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.atttypid, a.atttypmod,
+		SELECT c.oid, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.atttypid, a.atttypmod,
 		       a.attnum = ANY (coalesce(i.indkey::int2[], '{}')) AS in_key, a.attgenerated <> '' AS generated
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
@@ -46,14 +46,15 @@ func findTables(ctx context.Context, conn *pgx.Conn) (tables []history.Table, sk
 	var all []history.Table
 	generated := map[string]bool{}
 	for rows.Next() {
+		var id uint32
 		var table string
 		var col history.Column
 		var inKey, isGenerated bool
-		if err := rows.Scan(&table, &col.Name, &col.Type, &col.OID, &col.Mod, &inKey, &isGenerated); err != nil {
+		if err := rows.Scan(&id, &table, &col.Name, &col.Type, &col.OID, &col.Mod, &inKey, &isGenerated); err != nil {
 			return nil, nil, err
 		}
 		if len(all) == 0 || all[len(all)-1].Name != table {
-			all = append(all, history.Table{Name: table})
+			all = append(all, history.Table{ID: id, Name: table})
 		}
 		t := &all[len(all)-1]
 		if inKey {

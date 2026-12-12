@@ -329,7 +329,7 @@ func (f *follower) receive(msg pgproto3.BackendMessage) error {
 func (f *follower) keep(recs []*history.Record) error {
 	for _, rec := range recs {
 		if rec.Kind == history.Stopped {
-			f.log.Error("STOPPED RECORDING A TABLE because its shape changed", "table", rec.Table, "reason", rec.Note)
+			f.log.Error("STOPPED RECORDING A TABLE: changes to it are no longer in the history", "table", rec.Table, "reason", rec.Note)
 		}
 		if len(f.batch) == 0 {
 			f.batchStart = time.Now()

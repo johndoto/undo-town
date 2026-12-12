@@ -63,9 +63,12 @@ docker compose exec recorder undo-town history -last 10 -v
 
 - **It isn't a backup system and isn't for production.** It's a demo for one viewer on one computer.
   There are no logins, and it only answers on 127.0.0.1.
-- **Table shapes are fixed.** Postgres's change feed doesn't include changes such as a new column. At
-  the first change to a row after a table has a new shape, the recorder stops recording that table, and
-  says so on the page and in its log.
+- **Table shapes and names are fixed.** Postgres's change feed doesn't include changes such as a new
+  column or `ALTER TABLE ... RENAME`. At the first change to a row after a table has a new shape, a new
+  name or another schema, the recorder stops recording that table, and says so on the page and in its
+  log. It doesn't start again by itself, even if you change the table back.
+- **Dropping a table isn't noticed.** Postgres sends nothing about it, so the history goes on showing
+  the rows the table had.
 - **Some tables can't be recorded:** those without a primary key, and those with generated columns
   (Postgres 18 would refuse updates to them while they are published with old values). The first entry
   in the history names any that were left out. Tables created later aren't picked up.

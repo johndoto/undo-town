@@ -319,6 +319,75 @@ func TestNewColumnStopsTheTable(t *testing.T) {
 	})
 }
 
+// A renamed or moved table arrives under a name the recorder has never heard of.
+// That has to be announced, also if it happened while the recorder was away.
+func TestRenamedTableIsStopped(t *testing.T) {
+	for name, c := range map[string]struct {
+		away         bool
+		alter, after string
+		table, want  string
+	}{
+		"renamed":            {false, `ALTER TABLE parent RENAME TO elder`, `DELETE FROM elder WHERE id = 2`, "parent", `"elder"`},
+		"renamed while away": {true, `ALTER TABLE parent RENAME TO elder`, `DELETE FROM elder WHERE id = 2`, "parent", `"elder"`},
+		"truncated":          {false, `ALTER TABLE odd RENAME TO even`, `TRUNCATE even`, "odd", `"even"`},
+		"moved":              {false, `DROP SCHEMA IF EXISTS attic CASCADE; CREATE SCHEMA attic; ALTER TABLE odd SET SCHEMA attic`, `DELETE FROM attic.odd`, "odd", `"attic"`},
+		"name reused": {false, `ALTER TABLE parent RENAME TO elder; CREATE TABLE parent (id bigint PRIMARY KEY, name text, big text)`,
+			`DELETE FROM elder WHERE id = 2`, "parent", `"elder"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLab(t)
+			l.sql(`INSERT INTO child VALUES (1, 'before', 1)`)
+			l.catchUp()
+			if c.away {
+				l.stop()
+			}
+			l.sql(c.alter)
+			l.sql(c.after)
+			if c.away {
+				l.start()
+			}
+			l.catchUp()
+			check := func() {
+				t.Helper()
+				notes := 0
+				if err := l.store.Range(1, l.store.Last(), func(r *history.Record) error {
+					if r.Kind == history.Stopped {
+						notes++
+						if r.Table != c.table || !strings.Contains(r.Note, c.want) {
+							t.Errorf("stopped %s: %q", r.Table, r.Note)
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if notes != 1 {
+					t.Errorf("announced %d times", notes)
+				}
+				l.store.View(func(st *history.State) {
+					if !strings.Contains(st.Tables[c.table].Stopped, c.want) {
+						t.Errorf("%s: stopped is %q", c.table, st.Tables[c.table].Stopped)
+					}
+				})
+			}
+			check()
+			l.stop()
+			l.start()
+			l.sql(c.after)
+			l.sql(`UPDATE child SET b = 'after'`)
+			l.catchUp()
+			check()
+			l.store.View(func(st *history.State) {
+				for _, row := range st.Tables["child"].Rows {
+					if row[1].Text != "after" {
+						t.Error("the other tables should go on")
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestLostSlotIsReportedAsAGap(t *testing.T) {
 	l := newLab(t)
 	l.sql(`INSERT INTO child VALUES (1, 'seen', 1)`)

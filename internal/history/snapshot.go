@@ -18,6 +18,7 @@ func writeSnapshot(dir string, s *State) (int64, error) {
 	e.str(s.SystemID)
 	e.uint(uint64(len(s.Tables)))
 	for _, t := range s.Tables {
+		e.uint(uint64(t.ID))
 		e.str(t.Name)
 		e.str(t.Stopped)
 		e.uint(uint64(len(t.Columns)))
@@ -82,6 +83,7 @@ func readSnapshot(dir string, seq uint64) (*State, error) {
 	s.SystemID = d.str()
 	for range d.count() {
 		t := &TableState{}
+		t.ID = uint32(d.uint())
 		t.Name = d.str()
 		t.Stopped = d.str()
 		t.Columns = make([]Column, d.count())
