@@ -1,6 +1,6 @@
 import { applyRecord, connect } from './data.js';
 import { el, Feed } from './feed.js';
-import { Oops, strike } from './oops.js';
+import { NOTHING, Oops, strike } from './oops.js';
 import { atHour, Scene } from './scene.js';
 import { drawLogo } from './sprites.js';
 
@@ -12,7 +12,7 @@ const scene = new Scene($('town'), await (await fetch('/town.map')).text());
 const hour = new URLSearchParams(location.search).get('hour');
 if (hour !== null) scene.clock = () => atHour(Number(hour) || 0);
 const oops = new Oops($('oops'));
-const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq) => oops.undo(seq) });
+const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text) });
 let tables = {};
 let opened = false;
 
@@ -31,9 +31,7 @@ connect({
     applyRecord(tables, record, (t, row) => scene.put(t, row, quiet), (t, row) => scene.drop(t, row, quiet));
     feed.add(record);
     for (const m of record.marks ?? []) feed.mark(m.seq, m.undone);
-    if (record.undoes) oops.settled(record.text, record.left);
-    else if (byHand(record)) oops.offer(record);
-    else if (record.kind === 'change' && !record.townsfolk) oops.say(NOTHING);
+    oops.hear(record);
   },
   stats: showStats,
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
@@ -41,18 +39,12 @@ connect({
 
 // --- Disasters and the way back ---
 
-// The townsfolk sign what they do. Anything else is somebody's doing, whether it
-// came from a button here or from psql, and may well have been a mistake.
-const NOTHING = 'That did nothing. There was nothing left to ruin.';
-const byHand = (r) => r.kind === 'change' && !r.townsfolk && !r.undoes && r.total > 0;
-
 // offerLatest looks for something that happened moments ago. The stream doesn't
 // carry changes of thousands of rows, and the page may have been opened just now.
 async function offerLatest() {
-  const res = await fetch('/api/history?limit=20');
+  const res = await fetch('/api/history?limit=50');
   if (!res.ok) return;
-  const latest = (await res.json()).find((r) => r.kind === 'change' && !r.townsfolk);
-  if (latest && byHand(latest) && !latest.undone && Date.now() - latest.time < 20_000) oops.offer(latest);
+  oops.catchUp(await res.json());
 }
 
 for (const d of await (await fetch('/api/disasters')).json()) {

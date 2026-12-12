@@ -101,6 +101,9 @@ docker compose exec recorder undo-town history -last 10 -v
   columns or is no longer recorded, and says so.
 - **Undo goes by values.** A row that was changed and then changed back to the same value looks untouched,
   so it is put back too.
+- **Writing the same values again isn't a change.** Postgres sends an `UPDATE` for every row it wrote, also
+  if nothing in it is different. Those are kept and listed ("Saved 40 buildings again, with no
+  difference"), but there is nothing to undo, so the undo bar stays with what happened before.
 - **Dropping a table isn't noticed.** Postgres sends nothing about it, so the history goes on showing
   the rows the table had.
 - **Some tables can't be recorded:** those without a primary key, and those with generated columns
@@ -132,6 +135,12 @@ The logic tests need only Go:
 
 ```
 go test ./...
+```
+
+The undo bar has a few tests of its own, which need Node 22 or newer and no browser:
+
+```
+node --test internal/web/oops_test.mjs
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and

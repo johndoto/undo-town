@@ -428,3 +428,41 @@ func TestUndoneIsRemembered(t *testing.T) {
 		t.Error("it's the same database")
 	}
 }
+
+func TestSame(t *testing.T) {
+	ins := func(v ...string) Change { return Change{Table: "t", Op: Insert, New: textRow(v)} }
+	del := func(v ...string) Change { return Change{Table: "t", Op: Delete, Old: textRow(v)} }
+	upd := func(old, new string) Change {
+		return Change{Table: "t", Op: Update, Old: textRow([]string{"1", old}), New: textRow([]string{"1", new})}
+	}
+	elsewhere := ins("1", "a")
+	elsewhere.Table = "u"
+	for name, c := range map[string]struct {
+		same    bool
+		changes []Change
+	}{
+		"written again":            {true, []Change{upd("pink", "pink"), upd("pink", "pink")}},
+		"there and back":           {true, []Change{upd("red", "pink"), upd("pink", "red")}},
+		"deleted and added again":  {true, []Change{del("1", "a"), del("2", "b"), ins("2", "b"), ins("1", "a")}},
+		"added and deleted again":  {true, []Change{ins("1", "a"), del("1", "a")}},
+		"emptied an empty table":   {true, []Change{{Table: "t", Op: Truncate}}},
+		"one of many changed":      {false, []Change{upd("pink", "pink"), upd("red", "pink")}},
+		"values traded places":     {false, []Change{del("1", "a"), del("2", "b"), ins("2", "a"), ins("1", "b")}},
+		"moved to another table":   {false, []Change{del("1", "a"), elsewhere}},
+		"cut in another place":     {false, []Change{del("1", "ab", "c"), ins("1", "a", "bc")}},
+		"NULL isn't an empty text": {false, []Change{{Table: "t", Op: Update, Old: Row{Null}, New: Row{Text("")}}}},
+		"deleted":                  {false, []Change{del("1", "a")}},
+		"emptied":                  {false, []Change{{Table: "t", Op: Truncate, Removed: 2}}},
+	} {
+		if got := (&Record{Kind: Txn, Changes: c.changes}).Same(); got != c.same {
+			t.Errorf("%s: %v, want %v", name, got, c.same)
+		}
+	}
+}
+
+func textRow(v []string) (r Row) {
+	for _, s := range v {
+		r = append(r, Text(s))
+	}
+	return r
+}

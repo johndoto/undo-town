@@ -237,6 +237,23 @@ func TestDisastersAreUndoneExactly(t *testing.T) {
 	l.sql(`INSERT INTO buildings (name, kind, x, y, walls, roof) VALUES ('new', 'house', 77, 77, 'mint', 'red'); INSERT INTO people (name, shirt, hair) VALUES ('new', 'red', 'red')`)
 }
 
+// Doing the same thing twice is easily done. The second time must not pass for a
+// change, or it would take the place of the first in the undo bar.
+func TestRepeatedDisastersMakeNoDifference(t *testing.T) {
+	l := newLab(t)
+	for _, sql := range []string{town.Disasters[1].SQL, "TRUNCATE buildings, shops, people, trees CASCADE"} {
+		for i, want := range []bool{false, true} {
+			r, err := l.store.Read(l.do(strings.TrimSuffix(sql, ";")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Same() != want {
+				t.Errorf("%s, time %d: Same is %v, want %v", sql, i+1, r.Same(), want)
+			}
+		}
+	}
+}
+
 func TestLaterChangesAreKept(t *testing.T) {
 	l := newLab(t)
 	// Give some people known homes first.

@@ -20,7 +20,7 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-d
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 export class Feed {
-  // on = { point(table, row), undo(seq) }: an entry is pointed at, or should be undone.
+  // on = { point(table, row), undo(seq, text) }: an entry is pointed at, or should be undone.
   constructor(list, on) {
     this.list = list;
     this.on = on;
@@ -102,7 +102,7 @@ export class Feed {
 
   undoButton(r, li) {
     const b = el('button', { type: 'button', className: 'undo-entry', textContent: 'Undo', title: 'Take back this one change and keep everything since', hidden: li.dataset.undone === 'yes' });
-    b.addEventListener('click', () => this.on.undo(r.seq));
+    b.addEventListener('click', () => this.on.undo(r.seq, r.text));
     return b;
   }
 
@@ -110,10 +110,10 @@ export class Feed {
     const li = el('li', { className: 'entry', dataset: { seq: r.seq, undone: r.undone ?? '' } });
     if (r.kind !== 'change') li.classList.add('special');
     else if (r.undoes) li.classList.add('undoing');
-    else if (r.total >= BIG) li.classList.add('big');
+    else if (r.total >= BIG && !r.same) li.classList.add('big');
     // Somebody's doing gets its undo button in plain sight, ordinary life has it
     // among the details.
-    const loud = r.kind === 'change' && r.total > 0 && !r.townsfolk;
+    const loud = r.kind === 'change' && !r.same && !r.townsfolk;
     const button = el('button', { type: 'button', className: 'what', ariaExpanded: 'false' },
       icon(r),
       el('span', { className: 'text' }, r.text,
@@ -124,7 +124,7 @@ export class Feed {
       if (open) open.remove();
       else {
         const box = details(r);
-        if (r.kind === 'change' && !loud) box.append(this.undoButton(r, li));
+        if (r.kind === 'change' && !r.same && !loud) box.append(this.undoButton(r, li));
         li.append(box);
       }
       button.ariaExpanded = String(!open);

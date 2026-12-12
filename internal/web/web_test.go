@@ -225,3 +225,30 @@ func TestUndoMarks(t *testing.T) {
 		t.Errorf("%+v", r.Marks)
 	}
 }
+
+func TestChangesWithoutADifferenceAreMarked(t *testing.T) {
+	store, srv := setup(t)
+	plant(t, store, 2) // 2 and 3: trees 1 and 2
+	update := func(from, to string) {
+		t.Helper()
+		r := &history.Record{Kind: history.Txn, LSN: store.Last() + 1}
+		for _, id := range []string{"1", "2"} {
+			r.Changes = append(r.Changes, history.Change{Table: "trees", Op: history.Update,
+				Old: history.Row{history.Text(id), history.Text(from)}, New: history.Row{history.Text(id), history.Text(to)}})
+		}
+		store.Append(r)
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("<b>oak", "pine") // 4
+	update("pine", "pine")   // 5
+	next := listen(t, srv.URL+"/api/events?after=3")
+	for _, want := range []jsonRecord{{Same: false, Text: "Set kind to pine for 2 trees"}, {Same: true, Text: "Saved 2 trees again, with no difference"}} {
+		var r jsonRecord
+		json.Unmarshal([]byte(next("record").data), &r)
+		if r.Same != want.Same || r.Text != want.Text || r.Total != 2 {
+			t.Errorf("got %v %q, %d rows; want %v %q", r.Same, r.Text, r.Total, want.Same, want.Text)
+		}
+	}
+}

@@ -7,6 +7,13 @@ import { undoIcon } from './sprites.js';
 
 const OFFER = 30_000; // how long it stays. The list keeps the button for good.
 const ANSWER = 12_000;
+const RECENT = 20_000; // how old a change may be to be offered by a page that has just loaded
+
+export const NOTHING = 'Nothing happened this time. There was nothing left to ruin.';
+
+// The townsfolk sign what they do. Anything else is somebody's doing, whether it
+// came from a button here or from psql, and may well have been a mistake.
+const byHand = (r) => r.kind === 'change' && !r.townsfolk;
 
 // post sends a request that changes something. It returns the answer, or throws an
 // Error with a sentence that can be shown.
@@ -35,17 +42,33 @@ export class Oops {
     const words = el('div', { className: 'oops-words', role: 'status' }, this.text, this.more);
     bar.append(words, this.button, close, this.clock);
 
-    this.button.addEventListener('click', () => this.undo(this.seq));
+    this.button.addEventListener('click', () => this.undo());
     close.addEventListener('click', () => this.hide());
     this.clock.addEventListener('animationend', () => this.hide());
     addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && this.seq && !this.busy) {
         e.preventDefault();
-        this.undo(this.seq);
+        this.undo();
       }
     });
     this.seq = 0; // the record that the button would undo, or 0
+    this.what = ''; // that record in words
     this.newest = 0; // the newest record ever offered
+  }
+
+  // hear takes in a record from the live stream.
+  hear(record) {
+    if (record.undoes) this.settled(record.undoes, record.text, record.left);
+    else if (!byHand(record)) return;
+    else if (!record.same) this.offer(record);
+    else this.say(record.total ? `${record.text}.` : NOTHING);
+  }
+
+  // catchUp looks through a list of records, newest first, for something that
+  // happened moments ago. One that made no difference doesn't hide what came before.
+  catchUp(records) {
+    const latest = records.find((r) => byHand(r) && (r.undoes || !r.same));
+    if (latest && !latest.undoes && !latest.undone && Date.now() - latest.time < RECENT) this.offer(latest);
   }
 
   // offer shows a change with an Undo button.
@@ -53,24 +76,32 @@ export class Oops {
     if (record.seq <= this.newest) return;
     this.newest = record.seq;
     this.seq = record.seq;
+    this.what = record.text;
     this.busy = false;
-    this.show('offer', record.text, '', OFFER);
+    this.show('offer', this.what, '', OFFER);
   }
 
-  // settled shows how an undo went, whoever asked for it.
-  settled(text, left = '') {
-    this.seq = 0;
+  // settled shows how the undo of record seq went, whoever asked for it.
+  settled(seq, text, left = '') {
     this.busy = false;
+    if (this.seq && this.seq !== seq) {
+      this.say(`${text.replace(/\.$/, '')}. ${left}`.trim());
+      return;
+    }
+    this.seq = 0;
     this.show('done', text, left, left ? ANSWER * 2 : ANSWER);
   }
 
+  // say shows a notice. While there is something to undo, that matters more, so
+  // then the notice goes underneath and the button stays.
   say(text) {
-    this.seq = 0;
-    this.show('note', text, '', ANSWER);
+    if (this.busy) return; // the answer to the undo is about to take its place
+    if (this.seq) this.show('offer', this.what, text, OFFER);
+    else this.show('note', text, '', ANSWER);
   }
 
   // undo takes back a record, from the bar or from the list.
-  async undo(seq) {
+  async undo(seq = this.seq, what = this.what) {
     if (this.busy) return;
     this.busy = true;
     this.bar.dataset.state = 'busy';
@@ -80,10 +111,15 @@ export class Oops {
     try {
       const res = await post(`/api/undo/${seq}`);
       clearTimeout(slow);
-      this.settled(res.text, res.left);
+      this.settled(seq, res.text, res.left);
     } catch (err) {
       clearTimeout(slow);
       this.busy = false;
+      if (this.seq && this.seq !== seq) {
+        this.say(`That undo didn't work. ${err.message}`);
+        return;
+      }
+      this.what = what;
       this.seq = seq; // so that the button tries again
       this.show('failed', "That didn't work.", err.message, OFFER);
     }

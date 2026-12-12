@@ -77,6 +77,16 @@ func Text(r *history.Record, l Lookup) string {
 	case history.Stopped:
 		return fmt.Sprintf("No longer recording %s: %s", r.Table, r.Note)
 	case history.Txn:
+		same := func(c history.Change) bool { return c.Same() }
+		if slices.ContainsFunc(r.Changes, same) {
+			// Rows that were written again without a difference don't count.
+			real := *r
+			real.Changes = slices.DeleteFunc(slices.Clone(r.Changes), same)
+			if len(real.Changes) == 0 {
+				return savedAgain(r, l)
+			}
+			r = &real
+		}
 		if of, _, _ := r.Undoes(); of > 0 && len(r.Changes) > 0 {
 			return undone(r, l)
 		}
@@ -93,9 +103,24 @@ func Text(r *history.Record, l Lookup) string {
 		if s := sameUpdate(r, l); s != "" {
 			return s
 		}
+		if r.Rows() > 0 && r.Same() { // such as deleting rows and adding them again
+			return tally(r, l) + ", and all is as it was"
+		}
 		return tally(r, l)
 	}
 	return ""
+}
+
+// savedAgain describes updates that made no difference at all.
+func savedAgain(r *history.Record, l Lookup) string {
+	if len(r.Changes) == 1 {
+		return one(&r.Changes[0], l)
+	}
+	var what []string
+	for _, c := range Counts(r) {
+		what = append(what, amount(c.Table, c.N))
+	}
+	return "Saved " + and(what) + " again, with no difference"
 }
 
 // evictions counts people who lost their home, if that is all that happened to
@@ -186,10 +211,7 @@ func sameUpdate(r *history.Record, l Lookup) string {
 			return ""
 		}
 		cols := changed(c, l)
-		if len(cols) == 0 {
-			continue // written again without a difference
-		}
-		if len(cols) > 1 || col != "" && (cols[0] != col || newRow(c, l)[col] != to) {
+		if len(cols) != 1 || col != "" && (cols[0] != col || newRow(c, l)[col] != to) {
 			return ""
 		}
 		col = cols[0]

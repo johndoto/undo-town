@@ -14,6 +14,8 @@ package history
 
 import (
 	"fmt"
+	"hash/maphash"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -189,4 +191,42 @@ func (r *Record) Rows() int {
 		}
 	}
 	return n
+}
+
+// Same tells whether an update wrote a row again without changing it. Postgres
+// sends those too, because to Postgres it is a new version of the row.
+func (c *Change) Same() bool { return c.Op == Update && slices.Equal(c.Old, c.New) }
+
+var rowSeed = maphash.MakeSeed()
+
+// Same tells whether a transaction left every row as it was, all in all.
+//
+// That is so if the rows it put in are exactly the rows it took out, in any order.
+// Each row is hashed, the hashes that went in are added and the ones that went out
+// subtracted, which needs next to no memory however large the transaction is.
+func (r *Record) Same() bool {
+	var h maphash.Hash
+	h.SetSeed(rowSeed)
+	hash := func(table string, row Row) uint64 {
+		if row == nil {
+			return 0
+		}
+		h.Reset()
+		maphash.WriteComparable(&h, table)
+		for _, v := range row {
+			maphash.WriteComparable(&h, v)
+		}
+		return h.Sum64()
+	}
+	var sum uint64
+	for i := range r.Changes {
+		c := &r.Changes[i]
+		if c.Op == Truncate && c.Removed > 0 {
+			return false // which rows those were isn't known here
+		}
+		if !c.Same() {
+			sum += hash(c.Table, c.New) - hash(c.Table, c.Old)
+		}
+	}
+	return sum == 0
 }

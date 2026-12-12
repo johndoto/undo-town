@@ -105,6 +105,7 @@ type jsonRecord struct {
 	Changes []jsonChange     `json:"changes,omitempty"`
 
 	Townsfolk bool       `json:"townsfolk,omitempty"` // ordinary life, not somebody's doing
+	Same      bool       `json:"same,omitempty"`      // it left every row as it was, so there is nothing to undo
 	Undone    string     `json:"undone,omitempty"`    // "yes", or "partly" if something is still missing
 	Undoes    uint64     `json:"undoes,omitempty"`    // this is the undo of that record
 	Left      string     `json:"left,omitempty"`      // what that undo left alone, and why
@@ -158,7 +159,7 @@ func (s *Server) describe(r *history.Record, limit int) jsonRecord {
 	look := s.lookup(r.Seq)
 	out := jsonRecord{Seq: r.Seq, Kind: r.Kind.String(), Time: r.Time.UnixMilli(), LSN: lsnText(r.LSN),
 		XID: r.XID, Gap: r.Gap, Text: describe.Text(r, look), Counts: describe.Counts(r),
-		Townsfolk: r.Label == town.Signature, Undone: s.undone(r.Seq), Marks: s.marks(r)}
+		Townsfolk: r.Label == town.Signature, Same: r.Kind == history.Txn && r.Same(), Undone: s.undone(r.Seq), Marks: s.marks(r)}
 	out.Undoes, _, out.Left = r.Undoes()
 	for _, c := range out.Counts {
 		out.Total += c.N
