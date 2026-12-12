@@ -1,5 +1,5 @@
 // Tests of the undo bar, with just enough of a page around it to run without a
-// browser: node --test internal/web/oops_test.mjs
+// browser: node --test "internal/web/*_test.mjs"
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 

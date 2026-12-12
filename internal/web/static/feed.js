@@ -25,6 +25,7 @@ export class Feed {
     this.list = list;
     this.on = on;
     this.min = 0;
+    this.until = 0; // the newest record to list, or 0 for all of them and any that come
     this.oldest = 0; // record number of the last entry, or 0 if there is none
     this.done = false; // true once the very first record is shown
     list.addEventListener('scroll', () => this.fill());
@@ -42,13 +43,20 @@ export class Feed {
     await this.fill();
   }
 
+  // rewind lists only what had happened by record until. 0 brings the list back to now.
+  rewind(until) {
+    if (until === this.until) return undefined;
+    this.until = until;
+    return this.reset();
+  }
+
   // fill fetches older entries until there is something to scroll to.
   async fill() {
     const { list, turn } = this;
     if (this.busy || this.done || list.scrollTop + list.clientHeight < list.scrollHeight - 300) return;
     this.busy = true;
     try {
-      const res = await fetch(`/api/history?limit=${PAGE}&before=${this.oldest}&min=${this.min}`);
+      const res = await fetch(`/api/history?limit=${PAGE}&before=${this.oldest || (this.until && this.until + 1)}&min=${this.min}`);
       const records = await res.json();
       if (turn !== this.turn) return;
       for (const r of records) {
@@ -68,7 +76,7 @@ export class Feed {
   add(record) {
     const { list } = this;
     const newest = Number(list.firstElementChild?.dataset.seq ?? 0);
-    if (record.seq <= newest || (this.min && record.total < this.min)) return;
+    if (this.until || record.seq <= newest || (this.min && record.total < this.min)) return;
     list.querySelector('.empty')?.remove();
     const li = this.entry(record);
     // Slide in, unless so much is happening that it would only be a blur.

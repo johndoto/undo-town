@@ -31,8 +31,10 @@ async function post(path) {
 export const strike = (id) => post(`/api/disasters/${id}`);
 
 export class Oops {
-  constructor(bar) {
+  // before is called when something is about to be undone.
+  constructor(bar, before = () => {}) {
     this.bar = bar;
+    this.before = before;
     this.text = el('p', { className: 'oops-text' });
     this.more = el('p', { className: 'oops-more' });
     this.button = el('button', { type: 'button', className: 'undo', title: 'Ctrl+Z' }, undoIcon(), el('span', { textContent: 'Undo' }));
@@ -103,6 +105,7 @@ export class Oops {
   // undo takes back a record, from the bar or from the list.
   async undo(seq = this.seq, what = this.what) {
     if (this.busy) return;
+    this.before();
     this.busy = true;
     this.bar.dataset.state = 'busy';
     this.button.disabled = true;

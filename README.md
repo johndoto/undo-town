@@ -1,14 +1,15 @@
 # Undo Town
 
 A small pixel town that lives in a real Postgres database, with every change to it on record. Do
-something terrible to it, and one click on **Undo** puts it right.
+something terrible to it, and one click on **Undo** puts it right. Or drag the slider, and see the whole town as
+it was at any earlier moment.
 
 People move in, shops open and roofs get painted. Each of those is an ordinary SQL transaction. A
 recorder written in Go listens to Postgres's own change feed and stores every committed insert,
 update, delete and truncate in plain files. The page shows the town and lists what happened. That
 includes anything you do yourself in `psql`, and all of it can be undone.
 
-This is work in progress. Rewinding the town to an earlier moment isn't built yet.
+This is work in progress. Restoring a row or a table from a past moment isn't built yet.
 
 ## Run it
 
@@ -38,6 +39,20 @@ TRUNCATE buildings CASCADE;
 
 The bar goes away after a while, but the list keeps an Undo button for every change. The small everyday
 ones have it in their details.
+
+### Look back
+
+Drag the slider under the town. The whole town goes back to how it was, the list shows what had
+happened by then, and the picture looks like an old film so that you can't mistake it for now. **Live**
+brings you back. You are only looking: the real town carries on in the meantime.
+
+- The low purple bars are everyday life. A red spike is something that somebody did, and a green one is
+  an undo. Point at one to see what it was. Yellow marks a gap in the history, or a table that is no
+  longer recorded.
+- The buttons beside the slider go one change back or forward. So do the arrow keys when the slider has
+  the focus. Page Up and Page Down take ten changes at a time, and Esc goes back to Live.
+- If nothing was recorded for three minutes or more, for example because the town was switched off,
+  that time is folded up into a narrow torn strip.
 
 Add `?hour=21` to the address to see the town at night. Otherwise a day there lasts six minutes.
 
@@ -81,6 +96,39 @@ carries a note (`pg_logical_emit_message`) saying which record it undid. The tow
 transactions in the same way, which is how the page knows that a new roof colour is ordinary life and not
 a mistake of yours.
 
+## How rewinding works
+
+The history has two kinds of files. Segments hold every transaction in order. Snapshots hold the
+contents of all tables at one point, and a new one is made after every 2,000 changes (less often if the
+tables are big). To see the town at 14:05:
+
+1. **Find the moment.** The recorder keeps a small index in memory with the time and place of every
+   record. A binary search finds the last transaction that had committed by 14:05.
+2. **Load the nearest snapshot before it.**
+3. **Replay the changes since,** up to that transaction. The tables are now as they were.
+
+```
+ snapshot                                snapshot
+    |                                       |
+----S---c---c---c---c---c---c---c---c---c---S---c---c---c---> log
+    |                   |
+    load this, replay these 5, and here is 14:05
+```
+
+Snapshots alone would only know a few moments, and changes alone would mean starting from the very
+beginning each time. Together, any moment is at most a few thousand changes away.
+
+The order of the log decides, and not the clock. Two transactions that commit at almost the same time
+can carry times that are the other way round. Then both count from the later of the two times, so that
+the slider never shows a town that didn't exist.
+
+None of this goes near the live database. The past is built in the recorder's memory from its own files
+and thrown away once the page has it. There is a test for the promise itself: while four writers
+are busy, it copies the real tables at 60 moments. Afterwards it looks up each moment by its time,
+rebuilds it, and compares every value of every row (`TestPastMomentsMatchTheRealTables`).
+
+Daylight, smoke and where people walk aren't in the database. The page makes those up, also for the past.
+
 ## Look inside
 
 See what's in the files, without the page or the database:
@@ -117,7 +165,7 @@ docker compose exec recorder undo-town history -last 10 -v
 | Folder | What it does |
 | --- | --- |
 | `internal/recorder` | Follows the change feed and confirms what is on disk |
-| `internal/history` | The files: records, checksums, snapshots, rebuilding the tables |
+| `internal/history` | The files: records, checksums, snapshots, finding a moment and rebuilding it |
 | `internal/undo` | Takes back one transaction and keeps what came after it |
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk and the disasters |
@@ -137,15 +185,16 @@ The logic tests need only Go:
 go test ./...
 ```
 
-The undo bar has a few tests of its own, which need Node 22 or newer and no browser:
+The undo bar and the slider have a few tests of their own, which need Node 22 or newer and no browser:
 
 ```
-node --test internal/web/oops_test.mjs
+node --test "internal/web/*_test.mjs"
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and
-over while writers are busy and check that nothing is lost or stored twice. They also undo every
-disaster, compare all rows with how they were, and do it again in a town that is much too busy:
+over while writers are busy and check that nothing is lost or stored twice. They compare rebuilt moments
+with what the real tables held at the time. And they undo every disaster, compare all rows with how they
+were, and do it again in a town that is much too busy:
 
 ```
 docker compose -f compose.test.yaml run --rm test

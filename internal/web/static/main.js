@@ -1,8 +1,10 @@
-import { applyRecord, connect } from './data.js';
+import { applyRecord, connect, tablesOf } from './data.js';
 import { el, Feed } from './feed.js';
 import { NOTHING, Oops, strike } from './oops.js';
+import { Rewind } from './rewind.js';
 import { atHour, Scene } from './scene.js';
-import { drawLogo } from './sprites.js';
+import { drawLogo, stepIcon } from './sprites.js';
+import { agoText, clockText, Timeline } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -10,25 +12,36 @@ drawLogo($('logo'));
 const scene = new Scene($('town'), await (await fetch('/town.map')).text());
 // ?hour=12 keeps the sun where it is, which is handy for pictures.
 const hour = new URLSearchParams(location.search).get('hour');
-if (hour !== null) scene.clock = () => atHour(Number(hour) || 0);
-const oops = new Oops($('oops'));
+scene.clock = () => (hour !== null ? atHour(Number(hour) || 0) : (rewind.past?.time ?? Date.now()));
+// Undoing happens in the live town, so that is where to watch it.
+const oops = new Oops($('oops'), () => rewind.live());
 const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text) });
-let tables = {};
+let tables = {}; // the live town, also while looking at the past
+let inView = tables; // the town in the picture
+let newest = 0; // the last record we have heard of
 let opened = false;
 
 connect({
   async load(fresh, seq) {
     tables = fresh;
-    scene.show(tables, !opened || document.hidden);
+    newest = seq;
+    if (!rewind.past) {
+      inView = tables;
+      scene.show(tables, !opened || document.hidden);
+      await feed.reset();
+    }
     opened ||= seq > 0;
     $('waiting').hidden = seq > 0;
-    await feed.reset();
+    timeline.refresh();
     await offerLatest();
   },
   record(record) {
+    newest = record.seq;
     // A hidden tab draws no frames, so don't line up animations for later.
     const quiet = document.hidden;
-    applyRecord(tables, record, (t, row) => scene.put(t, row, quiet), (t, row) => scene.drop(t, row, quiet));
+    const elsewhere = rewind.past !== null; // the picture shows another time
+    applyRecord(tables, record, (t, row) => elsewhere || scene.put(t, row, quiet), (t, row) => elsewhere || scene.drop(t, row, quiet));
+    timeline.add(record);
     feed.add(record);
     for (const m of record.marks ?? []) feed.mark(m.seq, m.undone);
     oops.hear(record);
@@ -36,6 +49,66 @@ connect({
   stats: showStats,
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
 });
+
+// --- Rewind ---
+
+const rewind = new Rewind({
+  show(past, moment, quiet) {
+    inView = past;
+    scene.show(inView, quiet);
+    look(moment);
+    // The list follows as soon as the slider rests.
+    clearTimeout(settle);
+    settle = setTimeout(() => feed.rewind(moment.seq), 160);
+  },
+  live() {
+    clearTimeout(settle);
+    inView = tables;
+    scene.show(inView, document.hidden, true);
+    look(null);
+    feed.rewind(0);
+    timeline.refresh();
+  },
+  failed: (text) => ($('past-what').textContent = text),
+}, tablesOf);
+let settle;
+
+const timeline = new Timeline($('timeline'), {
+  moment: () => rewind.past,
+  to(time) {
+    rewind.to(time);
+    look(rewind.past);
+  },
+  step: (by) => rewind.step(by, newest),
+  live: () => rewind.live(),
+});
+
+// look dresses the page for the past, or for now if there is no moment.
+function look(moment) {
+  const past = Boolean(moment);
+  document.body.classList.toggle('in-past', past);
+  $('then').hidden = !past;
+  $('past').inert = !past;
+  $('disasters').inert = past;
+  $('forth').disabled = !past;
+  $('live').ariaPressed = String(!past);
+  $('diary-title').textContent = past ? 'Up to then' : 'What happened';
+  $('town').ariaLabel = `A pixel town seen from above, drawn from the database as it ${past ? 'was at the time of the slider' : 'is right now'}`;
+  if (!past) return;
+  const now = timeline.now();
+  $('then').textContent = clockText(moment.time, now);
+  $('past-when').textContent = `${clockText(moment.time, now)}, ${agoText(now - moment.time)}.`;
+  if (moment.text) $('past-what').textContent = `Last thing that had happened: ${moment.text}.`;
+}
+look(null);
+setInterval(() => rewind.past && look(rewind.past), 1000);
+
+$('back').append(stepIcon(false));
+$('forth').append(stepIcon(true));
+$('back').addEventListener('click', () => rewind.step(-1, newest));
+$('forth').addEventListener('click', () => rewind.step(1, newest));
+$('live').addEventListener('click', () => rewind.live());
+pressOne($('span'), (b) => timeline.show(Number(b.dataset.span)));
 
 // --- Disasters and the way back ---
 
@@ -64,11 +137,16 @@ for (const d of await (await fetch('/api/disasters')).json()) {
   $('disasters').append(b);
 }
 
-for (const b of document.querySelectorAll('.filter button')) {
-  b.addEventListener('click', () => {
-    for (const o of document.querySelectorAll('.filter button')) o.ariaPressed = String(o === b);
-    feed.reset(Number(b.dataset.min));
-  });
+pressOne(document.querySelector('.filter'), (b) => feed.reset(Number(b.dataset.min)));
+
+// pressOne makes a group of buttons of which one is pressed.
+function pressOne(group, chosen) {
+  for (const b of group.children) {
+    b.addEventListener('click', () => {
+      for (const o of group.children) o.ariaPressed = String(o === b);
+      chosen(b);
+    });
+  }
 }
 
 // --- Status, numbers and notices ---
@@ -83,7 +161,8 @@ function showStats(s) {
   setStatus(s.state, s.state === 'recording' ? 'Recording' : s.detail || 'Starting');
   $('waiting').textContent = s.detail || 'Looking for the town';
   $('n-rate').textContent = s.perSecond >= 100 ? Math.round(s.perSecond).toLocaleString() : s.perSecond.toFixed(1);
-  $('n-delay').textContent = s.delayMs ? `${s.delayMs < 100 ? s.delayMs.toFixed(1) : Math.round(s.delayMs).toLocaleString()} ms` : '-';
+  $('n-delay').textContent = millis(s.delayMs);
+  $('n-rewind').textContent = millis(s.rewindMs);
   $('n-records').textContent = s.records.toLocaleString();
   $('n-disk').textContent = bytes(s.logBytes + s.snapBytes);
 
@@ -91,6 +170,10 @@ function showStats(s) {
   if (s.gap) list.push([`gap ${s.gap.seq} ${s.gap.time}`, `There is a gap in the history before ${new Date(s.gap.time).toLocaleString()}. ${s.gap.text}.`]);
   if (s.mismatch) list.push(['mismatch', `The record doesn't match the database any more: ${s.mismatch}`]);
   showNotices(list);
+}
+
+function millis(ms) {
+  return ms ? `${ms < 100 ? ms.toFixed(1) : Math.round(ms).toLocaleString()} ms` : '-';
 }
 
 function bytes(n) {
@@ -156,13 +239,13 @@ function describe(table, row) {
   if (table === 'buildings') {
     const lines = [row.name];
     if (row.kind !== 'townhall') lines.push(`${cap(row.kind)}${row.floors > 1 ? `, ${row.floors} floors` : ''}, ${row.roof} roof`);
-    for (const s of tables.shops?.values() ?? []) if (s.building_id === row.id) lines.push(`${s.name}: ${s.is_open === 't' ? `open, with ${s.special} today` : 'closed for now'}`);
-    const who = [...(tables.people?.values() ?? [])].filter((p) => p.home_id === row.id).map((p) => p.name);
+    for (const s of inView.shops?.values() ?? []) if (s.building_id === row.id) lines.push(`${s.name}: ${s.is_open === 't' ? `open, with ${s.special} today` : 'closed for now'}`);
+    const who = [...(inView.people?.values() ?? [])].filter((p) => p.home_id === row.id).map((p) => p.name);
     if (who.length) lines.push(`Home of ${who.length > 4 ? `${who.slice(0, 3).join(', ')} and ${who.length - 3} others` : who.join(', ')}`);
     return lines;
   }
   if (table === 'people') {
-    const home = tables.buildings?.get(row.home_id);
+    const home = inView.buildings?.get(row.home_id);
     return [row.name, `Feeling ${row.mood}`, home ? `Lives at ${home.name}` : 'Has no home'];
   }
   return [`${cap(row.kind)}${row.kind.endsWith('tree') ? '' : ' tree'}`];

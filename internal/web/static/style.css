@@ -82,7 +82,7 @@ main {
 
 /* The town keeps its shape and takes all the room it can get. */
 .frame {
-  --w: min(100%, (100vh - 208px) * 640 / 368);
+  --w: min(100%, (100vh - 238px) * 640 / 368);
   position: relative;
   align-self: center;
   width: var(--w);
@@ -226,6 +226,115 @@ main {
 .oops[data-state="done"] .oops-clock { background: #8fce6f; }
 .oops[data-state="busy"] .oops-clock, .oops:hover .oops-clock, .oops:focus-within .oops-clock { animation-play-state: paused; }
 @keyframes run-out { to { transform: scaleX(0); } }
+
+/* --- The slider --- */
+
+.player { display: flex; align-items: stretch; gap: 8px; margin-top: -6px; } /* the knob sticks out into the gap */
+
+.timeline {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.timeline canvas { position: absolute; width: 100%; height: 100%; }
+
+.when {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% - 6px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 280px;
+  padding: 4px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+.player button {
+  border: 0;
+  background: var(--dusk-2);
+  color: var(--paper);
+  cursor: pointer;
+  margin: 12px 0 15px; /* in line with the strip, not with the knob and the times */
+}
+.player button:hover:not(:disabled) { background: #5b4862; }
+
+.span { display: flex; gap: 2px; }
+.span button { font-size: 13px; padding: 0 9px; white-space: nowrap; }
+.span button[aria-pressed="true"] { background: #6b5573; font-weight: 650; }
+
+.step { width: 34px; display: grid; place-content: center; }
+.step canvas { width: 14px; image-rendering: pixelated; }
+.step:disabled { cursor: default; }
+.step:disabled canvas { opacity: .35; }
+
+.player .live { display: flex; align-items: center; gap: 7px; padding: 0 13px; font-weight: 700; }
+.live::before { content: ""; width: 9px; height: 9px; background: #ee6a5f; }
+.in-past .player .live { background: var(--gold); color: var(--ink); }
+.in-past .player .live:hover { background: #ffe6a3; }
+.in-past .live::before { background: #b3403c; }
+
+/* --- Looking at the past: an old film --- */
+
+#town { transition: filter .25s; }
+.in-past #town { filter: sepia(.5) saturate(.82) contrast(.96) brightness(1.02); }
+
+.frame::before, .frame::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 14px;
+  background: repeating-linear-gradient(90deg, transparent 0 7px, #f3e6c4 7px 15px, transparent 15px 22px) 0 50% / 22px 6px repeat-x, #241b22;
+  opacity: 0;
+  transform: translateY(-100%);
+  transition: transform .2s, opacity .2s;
+  pointer-events: none;
+}
+.frame::after { inset: auto 0 0; transform: translateY(100%); }
+.in-past .frame::before, .in-past .frame::after { opacity: 1; transform: none; }
+.frame { overflow: clip; }
+
+.then {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 0;
+  padding: 0 14px 4px 12px;
+  background: #241b22;
+  color: var(--gold);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.then[hidden] { display: none; }
+
+/* What you can do takes turns with a word about the past, in the same place. */
+.deeds { display: grid; }
+.deeds > * { grid-area: 1 / 1; transition: opacity .15s, visibility .15s; }
+.deeds > [inert] { opacity: 0; visibility: hidden; }
+
+.past {
+  align-self: stretch;
+  padding: 5px 14px 6px;
+  background: var(--dusk-2);
+  border-left: 4px solid var(--gold);
+  overflow: hidden;
+}
+.past p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.past b { color: var(--gold); font-variant-numeric: tabular-nums; }
+.past-calm { font-size: 14px; color: #dccfda; }
 
 /* --- Disasters --- */
 
@@ -427,10 +536,10 @@ h2 { font-size: 17px; }
 }
 
 @media (max-width: 1250px) and (min-width: 901px) {
-  .frame { --w: min(100%, (100vh - 226px) * 640 / 368); }
+  .frame { --w: min(100%, (100vh - 256px) * 640 / 368); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.oops-clock), ::before { animation: none !important; }
+  *:not(.oops-clock), ::before, ::after { animation: none !important; }
   .oops { transition: none; }
 }

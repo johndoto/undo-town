@@ -38,6 +38,7 @@ export class Scene {
     [this.frame, this.g] = art.canvas(this.w, this.h);
     [this.lightMap, this.lg] = art.canvas(this.w, this.h);
     this.clock = () => Date.now(); // decides the hour of the day
+    this.night = null; // how dark it is now, from 0 to 1
 
     this.buildings = new Map(); // id -> { row, born, dying }
     this.trees = new Map(); // id -> { row, born, dying }
@@ -79,8 +80,9 @@ export class Scene {
   // --- What the tables hold ---
 
   // show makes the picture match a full set of tables: { name: Map(key -> row) }.
-  // With quiet set nothing is animated.
-  show(tables, quiet = false) {
+  // With quiet set nothing is animated. With settled set the people are left out of
+  // the animation: whoever is new was already here, and doesn't come walking in.
+  show(tables, quiet = false, settled = quiet) {
     const held = {
       roads: [...this.roads].map(([k, surface]) => [k, { x: k.split(',')[0], y: k.split(',')[1], surface }]),
       shops: [...this.shops.values()].map((r) => [r.id, r]),
@@ -90,8 +92,17 @@ export class Scene {
     }
     for (const name of ['roads', 'buildings', 'shops', 'trees', 'people']) {
       const want = tables[name] ?? new Map();
-      for (const [key, row] of held[name]) if (!want.has(key)) this.drop(name, row, quiet);
-      for (const row of want.values()) this.put(name, row, quiet);
+      for (const [key, row] of held[name]) if (!want.has(key)) this.drop(name, row, name === 'people' ? settled : quiet);
+      for (const row of want.values()) this.put(name, row, name === 'people' ? settled : quiet);
+    }
+    if (!quiet) return;
+    // Whatever was still falling, sinking or on its way has to be done with it too.
+    const past = performance.now() - 9999;
+    for (const actors of [this.buildings, this.trees, this.folk.all]) {
+      for (const a of actors.values()) {
+        if (a.dying) a.dying = Math.min(a.dying, past);
+        else a.born = Math.min(a.born, past);
+      }
     }
   }
 
@@ -200,7 +211,12 @@ export class Scene {
   step(now) {
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
-    const night = nightAt(this.clock());
+    // Dragging the slider runs through days in no time. The light follows at its own
+    // pace, so that the picture never flickers.
+    const want = nightAt(this.clock());
+    this.night ??= want;
+    this.night += Math.min(Math.max(want - this.night, -dt * 1.6), dt * 1.6);
+    const { night } = this;
     if (this.roadsChanged) {
       this.roadsChanged = false;
       Object.assign(this, paint(this.map, this.roads));
@@ -224,7 +240,7 @@ export class Scene {
         a.landed = true;
         if (now < a.born + 2000) this.puff(x, y, 16, DUST, half);
       }
-      if (a.dying && now > a.dying && Math.random() < 0.5) this.puff(x, y - 2, 3, DUST, half, 24);
+      if (a.dying && now > a.dying && now < a.dying + 750 && Math.random() < 0.5) this.puff(x, y - 2, 3, DUST, half, 24);
       if (a.dying && now > a.dying + 750) this.buildings.delete(id);
     }
     for (const [id, a] of this.trees) {

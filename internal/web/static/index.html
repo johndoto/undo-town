@@ -21,11 +21,29 @@
       <div class="frame">
         <div id="notices" role="alert"></div>
         <canvas id="town" role="img" aria-label="A pixel town seen from above, drawn from the database as it is right now"></canvas>
+        <p id="then" class="then" hidden></p>
         <p id="waiting" class="waiting">Looking for the town</p>
         <div id="tip" class="tip" hidden></div>
         <div id="oops" class="oops" hidden></div>
       </div>
-      <div id="disasters" class="disasters" role="group" aria-label="Disasters. Each one really happens, and each can be undone."></div>
+      <div class="player" role="group" aria-label="Rewind">
+        <div id="span" class="span" role="group" aria-label="How far back the slider goes">
+          <button type="button" data-span="600" aria-pressed="true">10 min</button>
+          <button type="button" data-span="3600" aria-pressed="false">1 hour</button>
+          <button type="button" data-span="0" aria-pressed="false">All</button>
+        </div>
+        <button type="button" id="back" class="step" title="One change back (Left arrow)" aria-label="One change back"></button>
+        <div id="timeline" class="timeline" tabindex="0" role="slider" aria-label="Time" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="1000"></div>
+        <button type="button" id="forth" class="step" title="One change forward (Right arrow)" aria-label="One change forward"></button>
+        <button type="button" id="live" class="live" title="Back to now (Esc)">Live</button>
+      </div>
+      <div class="deeds">
+        <div id="disasters" class="disasters" role="group" aria-label="Disasters. Each one really happens, and each can be undone."></div>
+        <div id="past" class="past" inert>
+          <p><b id="past-when"></b> <span id="past-what"></span></p>
+          <p class="past-calm">You are only looking. The real town carries on, and its database isn't touched.</p>
+        </div>
+      </div>
       <div class="strip">
         <dl class="numbers">
           <div title="Rows changed per second, averaged over the last ten seconds">
@@ -33,6 +51,9 @@
           </div>
           <div title="Time from the commit in Postgres until the change was safely on disk, for the newest transaction">
             <dt>Commit to disk</dt><dd id="n-delay">-</dd>
+          </div>
+          <div title="Time to rebuild every table as it was, for the newest moment that the slider asked for">
+            <dt>Last rewind</dt><dd id="n-rewind">-</dd>
           </div>
           <div title="Records in the history files, one for each transaction">
             <dt>On record</dt><dd id="n-records">-</dd>

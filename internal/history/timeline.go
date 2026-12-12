@@ -97,6 +97,7 @@ type Pause struct{ From, To time.Time }
 
 // Timeline is a stretch of history in numbers.
 type Timeline struct {
+	First    time.Time // when the history begins, which may be before From
 	From, To time.Time
 	Step     time.Duration // how much time one bar stands for
 	Bars     []Bar         // in order. Steps without changes are left out.
@@ -118,7 +119,7 @@ func (s *Store) Timeline(from, to time.Time, n int) Timeline {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if len(s.index) == 0 {
-		return Timeline{From: to, To: to, Step: steps[0]}
+		return Timeline{First: to, From: to, To: to, Step: steps[0]}
 	}
 	moment := func(us int64) time.Time { return time.UnixMicro(us).UTC() }
 	begin := max(from.UnixMicro(), s.index[0].time)
@@ -126,7 +127,7 @@ func (s *Store) Timeline(from, to time.Time, n int) Timeline {
 	first := sort.Search(len(s.index), func(i int) bool { return s.index[i].time >= begin })
 	last := sort.Search(len(s.index), func(i int) bool { return s.index[i].time > end })
 	part := s.index[first:last]
-	out := Timeline{From: moment(begin), To: moment(end)}
+	out := Timeline{First: moment(s.index[0].time), From: moment(begin), To: moment(end)}
 
 	busy, before := end-begin, begin
 	pause := func(next int64) {

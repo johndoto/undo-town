@@ -3,6 +3,9 @@
 // keyOf says what identifies a row. Roads have no id, only a place.
 export const keyOf = (table, row) => (table === 'roads' ? `${row.x},${row.y}` : row.id);
 
+// tablesOf turns an answer of /api/state into { name: Map(key -> row) }.
+export const tablesOf = (state) => Object.fromEntries(Object.entries(state.tables).map(([name, t]) => [name, new Map(t.rows.map((r) => [keyOf(name, r), r]))]));
+
 // applyRecord carries out one record on a set of tables ({ name: Map }) and calls
 // put(table, row) and drop(table, row) for everything that changed.
 export function applyRecord(tables, record, put, drop) {
@@ -41,10 +44,8 @@ export function connect(on) {
         const res = await fetch('/api/state');
         if (!res.ok) throw new Error(res.statusText);
         const state = await res.json();
-        const tables = {};
-        for (const [name, t] of Object.entries(state.tables)) tables[name] = new Map(t.rows.map((r) => [keyOf(name, r), r]));
         seq = state.seq;
-        await on.load(tables, seq);
+        await on.load(tablesOf(state), seq);
         return;
       } catch (err) {
         console.warn('loading the town failed, trying again', err);

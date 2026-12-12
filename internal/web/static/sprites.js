@@ -552,6 +552,9 @@ export const flagIcon = () =>
 export const undoIcon = () =>
   bitmap(['...k.......', '..kkk......', '.kwkkkkkk..', 'kwwwwwwwwk.', '.kwkkkkkwwk', '..kkk...kwk', '...k....kwk', '.....kkkwwk', '.....kwwwk.', '.....kkkk..'], { k: INK, w: '#8fce6f' });
 
+export const stepIcon = (forward) =>
+  bitmap(forward ? ['w.....w', 'www...w', 'wwwww.w', 'wwwww.w', 'www...w', 'w.....w'] : ['w.....w', 'w...www', 'w.wwwww', 'w.wwwww', 'w...www', 'w.....w'], { w: '#fbf3df' });
+
 export const boomIcon = () =>
   bitmap(
     ['.....k.....', 'k...kok...k', 'kok.kok.kok', '.kookookok.', '..koyyyok..', 'kkoyywyyokk', '..koyyyok..', '.kookookok.', 'kok.kok.kok', 'k...kok...k', '.....k.....'],

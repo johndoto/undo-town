@@ -383,3 +383,44 @@ func TestTimelineRequest(t *testing.T) {
 		t.Errorf("from %d, want %d", a.From, want)
 	}
 }
+
+// A list of what happened long ago must still know the names of buildings that are
+// gone by now.
+func TestOldEntriesKnowLostBuildings(t *testing.T) {
+	store, err := history.Open(t.TempDir(), history.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := history.NewState("sys", []history.Table{
+		{Name: "buildings", Key: []int{0}, Columns: []history.Column{{Name: "id"}, {Name: "name"}}},
+		{Name: "people", Key: []int{0}, Columns: []history.Column{{Name: "id"}, {Name: "name"}, {Name: "home_id"}}}})
+	st.Tables["buildings"].Rows["1:7"] = history.Row{history.Text("7"), history.Text("7 Acorn Street")}
+	if err := store.Begin(st, "Recording started", false); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(store, recorder.New("", store, slog.Default()), "postgres://nobody@127.0.0.1:1/none", slog.Default()).Handler())
+	t.Cleanup(func() { srv.Close(); store.Close() })
+	person := func(home history.Value) history.Row { return history.Row{history.Text("1"), history.Text("Ada"), home} }
+	for _, c := range []history.Change{
+		{Table: "people", Op: history.Insert, New: person(history.Null)},
+		{Table: "people", Op: history.Update, Old: person(history.Null), New: person(history.Text("7"))},
+		{Table: "buildings", Op: history.Delete, Old: st.Tables["buildings"].Rows["1:7"]},
+	} {
+		store.Append(&history.Record{Kind: history.Txn, LSN: store.Last() + 1, Changes: []history.Change{c}})
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := http.Get(srv.URL + "/api/history?before=4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var list []jsonRecord
+	if err := json.NewDecoder(res.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || !strings.Contains(list[0].Text, "7 Acorn Street") {
+		t.Errorf("%+v", list[0].Text)
+	}
+}

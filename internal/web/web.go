@@ -161,9 +161,8 @@ func (s *Server) lookup(seq uint64) describe.Lookup {
 }
 
 // describe turns a record into JSON, with at most limit of its changes.
-func (s *Server) describe(r *history.Record, limit int) jsonRecord {
+func (s *Server) describe(r *history.Record, look describe.Lookup, limit int) jsonRecord {
 	tables := s.store.Tables(r.Seq)
-	look := s.lookup(r.Seq)
 	out := jsonRecord{Seq: r.Seq, Kind: r.Kind.String(), Time: r.Time.UnixMilli(), LSN: lsnText(r.LSN),
 		XID: r.XID, Gap: r.Gap, Text: describe.Text(r, look), Counts: describe.Counts(r),
 		Townsfolk: r.Label == town.Signature, Same: r.Kind == history.Txn && r.Same(), Undone: s.undone(r.Seq), Marks: s.marks(r)}
@@ -315,7 +314,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 }
 
 type jsonTimeline struct {
-	From   int64              `json:"from"` // all times are in milliseconds
+	First  int64              `json:"first"` // when the history begins. All times are in milliseconds.
+	From   int64              `json:"from"`
 	To     int64              `json:"to"`
 	Step   int64              `json:"step"`
 	Bars   [][2]int64         `json:"bars"` // when, and how many rows everyday life changed
@@ -344,7 +344,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tl := s.store.Timeline(from, now, bars)
-	out := jsonTimeline{From: tl.From.UnixMilli(), To: tl.To.UnixMilli(), Step: tl.Step.Milliseconds(), Bars: [][2]int64{}, Marks: []jsonTimelineMark{}, Pauses: [][2]int64{}}
+	out := jsonTimeline{First: tl.First.UnixMilli(), From: tl.From.UnixMilli(), To: tl.To.UnixMilli(), Step: tl.Step.Milliseconds(), Bars: [][2]int64{}, Marks: []jsonTimelineMark{}, Pauses: [][2]int64{}}
 	for _, b := range tl.Bars {
 		out.Bars = append(out.Bars, [2]int64{b.Start.UnixMilli(), int64(b.Rows)})
 	}
@@ -373,8 +373,25 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]jsonRecord, 0, len(recs))
+	// Buildings that are gone by now are called what they were called before the
+	// oldest record in the list. That is looked up once, and only if it's needed.
+	old := sync.OnceValue(func() *history.State {
+		st, err := s.store.StateAt(max(recs[len(recs)-1].Seq, 2) - 1)
+		if err != nil {
+			s.log.Error("looking up old names", "reason", err)
+			return &history.State{}
+		}
+		return st
+	})
 	for _, rec := range recs {
-		out = append(out, s.describe(rec, 100))
+		look := s.lookup(rec.Seq)
+		look.Building = func(id string) string {
+			if name := s.buildingName(id); name != "" {
+				return name
+			}
+			return nameIn(old(), id)
+		}
+		out = append(out, s.describe(rec, look, 100))
 	}
 	writeJSON(w, out)
 }
@@ -409,7 +426,7 @@ func (s *Server) stats() jsonStats {
 		}
 	})
 	if g := s.store.LastGap(); g != nil {
-		r := s.describe(g, 0)
+		r := s.describe(g, s.lookup(g.Seq), 0)
 		out.Gap = &r
 	}
 	if err := s.store.Mismatch(); err != nil {
@@ -469,7 +486,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			case len(rec.Changes) > maxChanges || rec.Kind == history.Start:
 				return send("reload", rec.Seq, rec.Seq)
 			}
-			return send("record", rec.Seq, s.describe(rec, maxChanges))
+			return send("record", rec.Seq, s.describe(rec, s.lookup(rec.Seq), maxChanges))
 		})
 		if err != nil || out.Flush() != nil {
 			return
