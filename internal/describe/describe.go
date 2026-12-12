@@ -87,7 +87,7 @@ func Text(r *history.Record, l Lookup) string {
 			}
 			r = &real
 		}
-		if of, _, _ := r.Undoes(); of > 0 && len(r.Changes) > 0 {
+		if r.Repairs().Of > 0 && len(r.Changes) > 0 {
 			return undone(r, l)
 		}
 		if len(r.Changes) == 1 || isMoveIn(r) {

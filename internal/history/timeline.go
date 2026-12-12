@@ -52,6 +52,16 @@ func (s *Store) Step(seq uint64, by int) uint64 {
 	return seq
 }
 
+// TimeOf gives the time of a record, as the slider sees it.
+func (s *Store) TimeOf(seq uint64) time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if seq == 0 || seq > uint64(len(s.index)) {
+		return time.Time{}
+	}
+	return time.UnixMicro(s.index[seq-1].time).UTC()
+}
+
 // MarkKind says why a record stands out on the timeline.
 type MarkKind byte
 

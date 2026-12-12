@@ -8,7 +8,7 @@ import (
 	"undo-town/internal/history"
 )
 
-// Reason says why an undo left a row alone.
+// Reason says why an undo or restore left a row alone.
 type Reason string
 
 const (
@@ -38,7 +38,7 @@ func Missing(left []Left) bool {
 	return slices.ContainsFunc(left, func(l Left) bool { return l.Reason != Changed && l.Reason != Gone && l.Reason != Returned })
 }
 
-// undone describes a transaction that takes back another one.
+// undone describes a transaction that puts something back: an undo or a restore.
 func undone(r *history.Record, l Lookup) string {
 	same := ""
 	if len(r.Changes) > 1 {

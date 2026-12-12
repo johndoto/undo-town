@@ -174,7 +174,7 @@ func post(t *testing.T, url string, header ...string) int {
 
 func TestOnlyOurOwnPageMayChangeThings(t *testing.T) {
 	_, srv := setup(t)
-	for _, path := range []string{"/api/undo/1", "/api/disasters/nonsense"} {
+	for _, path := range []string{"/api/undo/1", "/api/restore/1?table=trees", "/api/disasters/nonsense"} {
 		if got := post(t, srv.URL+path, "Origin", "https://evil.example"); got != http.StatusForbidden {
 			t.Errorf("%s from another site: %d", path, got)
 		}
@@ -435,5 +435,80 @@ func TestOldEntriesKnowLostBuildings(t *testing.T) {
 	}
 	if len(list) != 4 || !strings.Contains(list[1].Text, "7 Acorn Street") {
 		t.Errorf("%+v", list)
+	}
+}
+
+func TestRowHistoryRequest(t *testing.T) {
+	store, srv := setup(t)
+	tree := func(id, kind string) history.Row { return history.Row{history.Text(id), history.Text(kind)} }
+	write := func(label string, cs ...history.Change) {
+		t.Helper()
+		store.Append(&history.Record{Kind: history.Txn, LSN: store.Last() + 1, Time: time.Unix(int64(store.Last()*10), 0), Label: label, Changes: cs})
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paint := func(id, from, to string) history.Change {
+		return history.Change{Table: "trees", Op: history.Update, Old: tree(id, from), New: tree(id, to)}
+	}
+	write("townsfolk", history.Change{Table: "trees", Op: history.Insert, New: tree("1", "oak")})                   // 2
+	write("", paint("1", "oak", "pine"), history.Change{Table: "trees", Op: history.Insert, New: tree("2", "oak")}) // 3
+	write(history.RowUndoLabel(3, false, "x"), paint("1", "pine", "oak"))                                           // 4
+	write(history.RestoreLabel(3, false, ""), paint("1", "oak", "pine"))                                            // 5
+
+	get := func(query string) (a jsonRow, status int) {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/api/row?" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		json.NewDecoder(res.Body).Decode(&a)
+		return a, res.StatusCode
+	}
+	a, _ := get("table=trees&key=1")
+	if len(a.Changes) != 4 || a.Next != "" {
+		t.Fatalf("%+v", a)
+	}
+	restored, undone, painted, planted := a.Changes[0], a.Changes[1], a.Changes[2], a.Changes[3]
+	if restored.Restores == nil || *restored.Restores != (jsonPast{Seq: 3, Time: 20_000}) || restored.Undoes != 0 {
+		t.Errorf("%+v", restored)
+	}
+	if undone.Undoes != 3 || undone.Left != "x" || undone.Restores == nil || !undone.Restores.Row {
+		t.Errorf("%+v", undone)
+	}
+	if painted.Others != 1 || *painted.Old["kind"] != "oak" || *painted.New["kind"] != "pine" || painted.Townsfolk || painted.Text != "Changed kind of tree 1 from oak to pine" {
+		t.Errorf("%+v", painted)
+	}
+	if planted.Old != nil || !planted.Townsfolk || planted.Text != "Planted an oak tree" || planted.Key[0] != "1" {
+		t.Errorf("%+v", planted)
+	}
+	// The whole record wasn't undone, only its part for this tree.
+	if s := store.Last(); s != 5 {
+		t.Errorf("%d records", s)
+	}
+	if undone, _ := store.Undone(3); undone {
+		t.Error("record 3 counts as undone")
+	}
+	for i := range 70 {
+		write("", paint("1", []string{"pine", "oak"}[i%2], []string{"oak", "pine"}[i%2]))
+	}
+	a, _ = get("table=trees&key=1")
+	b, _ := get(a.Next)
+	if len(a.Changes) != 60 || len(b.Changes) != 14 || b.Next != "" || b.Changes[0].Seq != a.Changes[59].Seq-1 {
+		t.Errorf("%d and %d changes, next %q and %q", len(a.Changes), len(b.Changes), a.Next, b.Next)
+	}
+	if a, status := get("table=trees&key=99"); status != 200 || len(a.Changes) != 0 {
+		t.Errorf("%d %+v", status, a)
+	}
+	for _, q := range []string{"", "table=stars&key=1", "table=trees", "table=trees&key=1&key=2"} {
+		if _, status := get(q); status != http.StatusNotFound {
+			t.Errorf("%q: %d", q, status)
+		}
+	}
+	for path, want := range map[string]int{"/api/restore/x?table=trees": 400, "/api/restore/3": 409, "/api/undo/3?key=1": 400, "/api/restore/3?table=stars": 409} {
+		if got := post(t, srv.URL+path); got != want {
+			t.Errorf("%s: %d, want %d", path, got, want)
+		}
 	}
 }

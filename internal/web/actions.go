@@ -14,48 +14,75 @@ import (
 	"undo-town/internal/undo"
 )
 
-// The two requests here are the only ones that change the live database. Both
-// answer as soon as Postgres has committed. What happened then reaches the page
-// the same way as everything else, through the change feed.
+// The requests here are the only ones that change the live database. They answer as
+// soon as Postgres has committed. What happened then reaches the page the same way as
+// everything else, through the change feed.
 
-type jsonUndo struct {
+type jsonRepair struct {
 	Changed bool   `json:"changed"` // false if there was nothing (left) to put back
 	Text    string `json:"text"`
 	Left    string `json:"left,omitempty"`
 }
 
-// takeBack undoes one record: POST /api/undo/123
+// takeBack undoes one record, or what it did to one row:
+//
+//	POST /api/undo/123
+//	POST /api/undo/123?table=buildings&key=7
 func (s *Server) takeBack(w http.ResponseWriter, r *http.Request) {
+	s.repairWith(w, r, "It's all there already.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
+		if table != "" {
+			return s.undo.UndoRow(ctx, seq, table, key)
+		}
+		return s.undo.Undo(ctx, seq)
+	})
+}
+
+// restore puts one row or a whole table back as it was just after a record:
+//
+//	POST /api/restore/123?table=buildings&key=7
+//	POST /api/restore/123?table=buildings
+func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
+	s.repairWith(w, r, "It's still just as it was then.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
+		if len(key) > 0 {
+			return s.undo.RestoreRow(ctx, seq, table, key)
+		}
+		return s.undo.RestoreTable(ctx, seq, table)
+	})
+}
+
+func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, already string, do func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error)) {
+	q := r.URL.Query()
+	table, key := q.Get("table"), q["key"]
 	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
-	if err != nil {
-		http.Error(w, "Which change should be undone?", http.StatusBadRequest)
+	if err != nil || table == "" && len(q) > 0 {
+		http.Error(w, "What should be put back?", http.StatusBadRequest)
 		return
 	}
 	// Closing the page halfway is no reason to stop, so this has its own clock.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
-	res, err := s.undo.Undo(ctx, seq)
+	res, err := do(ctx, seq, table, key)
 	var problem undo.Problem
 	if errors.As(err, &problem) {
 		http.Error(w, problem.Error(), http.StatusConflict)
 		return
 	}
 	if err != nil {
-		s.log.Error("undo failed", "record", seq, "reason", err)
+		s.log.Error("putting back failed", "request", r.URL.Path, "table", table, "key", key, "reason", err)
 		http.Error(w, "The database can't be reached or gave an error. The recorder's log says more.", http.StatusBadGateway)
 		return
 	}
 	look := s.lookup(seq)
-	out := jsonUndo{Changed: len(res.Changes) > 0, Left: describe.LeftAlone(res.Left, look)}
+	out := jsonRepair{Changed: len(res.Changes) > 0, Left: describe.LeftAlone(res.Left, look)}
 	switch {
 	case out.Changed:
-		out.Text = describe.Text(&history.Record{Seq: seq + 1, Kind: history.Txn, Label: history.UndoLabel(seq, false, ""), Changes: res.Changes}, look)
+		out.Text = describe.Text(&history.Record{Seq: seq + 1, Kind: history.Txn, Label: res.Label, Changes: res.Changes}, look)
 	case out.Left != "":
 		out.Text = "Nothing could be put back."
 	default:
-		out.Text = "Nothing to put back. It's all there already."
+		out.Text = "Nothing to put back. " + already
 	}
-	s.log.Info("undo", "record", seq, "rows", len(res.Changes), "left alone", len(res.Left))
+	s.log.Info("put back", "request", r.URL.Path, "table", table, "key", key, "rows", len(res.Changes), "left alone", len(res.Left))
 	writeJSON(w, out)
 }
 

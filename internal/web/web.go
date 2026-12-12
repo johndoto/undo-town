@@ -5,11 +5,13 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -60,7 +62,9 @@ func (s *Server) Handler() http.Handler {
 	page.HandleFunc("GET /api/events", s.events)
 	page.HandleFunc("GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) })
 	page.HandleFunc("POST /api/disasters/{id}", s.strike)
+	page.HandleFunc("GET /api/row", s.row)
 	page.HandleFunc("POST /api/undo/{seq}", s.takeBack)
+	page.HandleFunc("POST /api/restore/{seq}", s.restore)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", s.metrics)
@@ -115,13 +119,33 @@ type jsonRecord struct {
 	Same      bool       `json:"same,omitempty"`      // it left every row as it was, so there is nothing to undo
 	Undone    string     `json:"undone,omitempty"`    // "yes", or "partly" if something is still missing
 	Undoes    uint64     `json:"undoes,omitempty"`    // this is the undo of that record
-	Left      string     `json:"left,omitempty"`      // what that undo left alone, and why
+	Restores  *jsonPast  `json:"restores,omitempty"`  // this put a row or a table back as it was
+	Left      string     `json:"left,omitempty"`      // what that undo or restore left alone, and why
 	Marks     []jsonMark `json:"marks,omitempty"`     // records that this one changes the Undone of
 }
 
 type jsonMark struct {
 	Seq    uint64 `json:"seq"`
 	Undone string `json:"undone"`
+}
+
+// jsonPast is where a restore got its values from.
+type jsonPast struct {
+	Seq  uint64 `json:"seq"`           // how it was after this record, or before it if Row is set
+	Time int64  `json:"time"`          // milliseconds
+	Row  bool   `json:"row,omitempty"` // it took back what that record did to one row
+}
+
+// repair fills in what r says about undoing or restoring.
+func (s *Server) repair(r *history.Record, out *jsonRecord) {
+	p := r.Repairs()
+	out.Left = p.Left
+	switch p.How {
+	case history.WholeUndo:
+		out.Undoes = p.Of
+	case history.RowUndo, history.Restore:
+		out.Restores = &jsonPast{p.Of, s.store.TimeOf(p.Of).UnixMilli(), p.How == history.RowUndo}
+	}
 }
 
 func (s *Server) undone(seq uint64) string {
@@ -166,7 +190,7 @@ func (s *Server) describe(r *history.Record, look describe.Lookup, limit int) js
 	out := jsonRecord{Seq: r.Seq, Kind: r.Kind.String(), Time: r.Time.UnixMilli(), LSN: lsnText(r.LSN),
 		XID: r.XID, Gap: r.Gap, Text: describe.Text(r, look), Counts: describe.Counts(r),
 		Townsfolk: r.Label == town.Signature, Same: r.Kind == history.Txn && r.Same(), Undone: s.undone(r.Seq), Marks: s.marks(r)}
-	out.Undoes, _, out.Left = r.Undoes()
+	s.repair(r, &out)
 	for _, c := range out.Counts {
 		out.Total += c.N
 	}
@@ -373,9 +397,21 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]jsonRecord, 0, len(recs))
-	// Buildings that are gone by now are called what they were called at the end of
-	// this list, or else before it began. Those two moments are only rebuilt if they
-	// are needed.
+	if len(recs) > 0 {
+		names := s.namesThen(recs[0].Seq, recs[len(recs)-1].Seq)
+		for _, rec := range recs {
+			look := s.lookup(rec.Seq)
+			look.Building = names
+			out = append(out, s.describe(rec, look, 100))
+		}
+	}
+	writeJSON(w, out)
+}
+
+// namesThen finds the names of buildings for a list of records. Buildings that are
+// gone by now are called what they were called at the end of the list, or else before
+// it began. Those two moments are only rebuilt if they are needed.
+func (s *Server) namesThen(newest, oldest uint64) func(id string) string {
 	then := func(seq uint64) func() *history.State {
 		return sync.OnceValue(func() *history.State {
 			st, err := s.store.StateAt(seq)
@@ -386,22 +422,95 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			return st
 		})
 	}
-	var after, before func() *history.State
-	if len(recs) > 0 {
-		after, before = then(recs[0].Seq), then(max(recs[len(recs)-1].Seq, 2)-1)
-	}
-	for _, rec := range recs {
-		look := s.lookup(rec.Seq)
-		look.Building = func(id string) string {
-			if name := s.buildingName(id); name != "" {
-				return name
-			}
-			if name := nameIn(after(), id); name != "" {
-				return name
-			}
-			return nameIn(before(), id)
+	after, before := then(newest), then(max(oldest, 2)-1)
+	return func(id string) string {
+		if name := s.buildingName(id); name != "" {
+			return name
 		}
-		out = append(out, s.describe(rec, look, 100))
+		if name := nameIn(after(), id); name != "" {
+			return name
+		}
+		return nameIn(before(), id)
+	}
+}
+
+type jsonRow struct {
+	Changes []jsonRowChange `json:"changes"`
+	Next    string          `json:"next,omitempty"` // the query for older ones, if there are any
+}
+
+type jsonRowChange struct {
+	Seq       uint64             `json:"seq"`
+	Kind      string             `json:"kind"`
+	Time      int64              `json:"time"`
+	Text      string             `json:"text"`
+	Old       map[string]*string `json:"old,omitempty"`
+	New       map[string]*string `json:"new,omitempty"`
+	Key       []string           `json:"key,omitempty"`    // what to call the row when undoing this
+	Others    int                `json:"others,omitempty"` // other changes in the same transaction
+	Townsfolk bool               `json:"townsfolk,omitempty"`
+	Gap       bool               `json:"gap,omitempty"`
+	Undoes    uint64             `json:"undoes,omitempty"` // what this did to the row was to take back that record
+	Partly    bool               `json:"partly,omitempty"` // but something was still missing
+	Restores  *jsonPast          `json:"restores,omitempty"`
+	Left      string             `json:"left,omitempty"`
+}
+
+// row lists what happened to one row, newest first:
+// /api/row?table=buildings&key=7&before=120. A key of more columns is given as
+// &key=3&key=5. The answer says how to ask for older changes.
+func (s *Server) row(w http.ResponseWriter, r *http.Request) {
+	const limit = 60
+	q := r.URL.Query()
+	table := q.Get("table")
+	before, _ := strconv.ParseUint(q.Get("before"), 10, 64)
+	list, next, err := s.store.RowHistory(table, q["key"], before, limit)
+	if errors.Is(err, history.ErrNoSuchRow) {
+		http.Error(w, "There is no such row in the history.", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.log.Error("listing the history of a row", "table", table, "key", q["key"], "reason", err)
+		http.Error(w, "The history couldn't be read.", http.StatusInternalServerError)
+		return
+	}
+	out := jsonRow{Changes: []jsonRowChange{}}
+	var names func(string) string
+	if len(list) > 0 {
+		names = s.namesThen(list[0].Seq, list[len(list)-1].Seq)
+	}
+	for _, c := range list {
+		t := s.store.Tables(c.Seq)[table]
+		j := jsonRowChange{Seq: c.Seq, Kind: c.Kind.String(), Time: c.Time.UnixMilli(), Gap: c.Gap, Others: c.Others,
+			Old: namedRow(t, c.Old), New: namedRow(t, c.New), Townsfolk: c.Label == town.Signature}
+		look := s.lookup(c.Seq)
+		look.Building = names
+		if c.Kind == history.Txn {
+			// Put into words what happened to this row, as if it were all there was.
+			mine := history.Record{Seq: c.Seq, Kind: c.Kind, Label: c.Label, Changes: []history.Change{{Table: table, Op: history.Update, Old: c.Old, New: c.New}}}
+			at := c.New
+			if c.New == nil {
+				mine.Changes[0].Op = history.Delete
+				at = c.Old
+			} else if c.Old == nil {
+				mine.Changes[0].Op = history.Insert
+			}
+			j.Text, j.Key = describe.Text(&mine, look), t.KeyValues(at)
+			p := c.Repairs()
+			j.Partly = p.Partly
+			if p.How != history.Restore {
+				j.Undoes = p.Of
+			}
+			about := jsonRecord{}
+			s.repair(c.Record, &about)
+			j.Restores, j.Left = about.Restores, about.Left
+		} else {
+			j.Text = describe.Text(c.Record, look)
+		}
+		out.Changes = append(out.Changes, j)
+	}
+	if next != nil {
+		out.Next = url.Values{"table": {table}, "key": next.Key, "before": {strconv.FormatUint(next.Before, 10)}}.Encode()
 	}
 	writeJSON(w, out)
 }
