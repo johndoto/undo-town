@@ -76,6 +76,9 @@ func Text(r *history.Record, l Lookup) string {
 	case history.Stopped:
 		return fmt.Sprintf("No longer recording %s: %s", r.Table, r.Note)
 	case history.Txn:
+		if of, _ := r.Undoes(); of > 0 && len(r.Changes) > 0 {
+			return undone(r, l)
+		}
 		if len(r.Changes) == 1 || isMoveIn(r) {
 			if s := one(&r.Changes[0], l); s != "" {
 				if len(r.Changes) > 1 {

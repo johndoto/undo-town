@@ -133,6 +133,9 @@ var events = []event{
 			WHERE b.kind NOT IN ('townhall', 'windmill') AND s.id IS NULL ORDER BY random() LIMIT 1)`)},
 }
 
+// Signature is the note that the townsfolk attach to their transactions.
+const Signature = "townsfolk"
+
 // shock is how long the builders sit on their hands after a disaster. It leaves
 // time to look at the ruins and press Undo before new houses take the plots.
 const shock = 3 * time.Minute
@@ -196,7 +199,13 @@ func happen(ctx context.Context, pool *pgxpool.Pool, r *rand.Rand, ruinedSince *
 		}
 		inShock := !ruinedSince.IsZero() && time.Since(*ruinedSince) < shock
 		e := choose(r, h, inShock)
-		return e.do(ctx, tx, r)
+		if err := e.do(ctx, tx, r); err != nil {
+			return err
+		}
+		// Sign it. This is how the page tells ordinary life from something done by
+		// a visitor, who should be offered an undo.
+		_, err := tx.Exec(ctx, "SELECT pg_logical_emit_message(true, 'undo-town', $1)", Signature)
+		return err
 	})
 }
 

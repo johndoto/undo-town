@@ -133,12 +133,12 @@ func (l *lab) catchUp() {
 // compare checks our copy against the real tables, value by value.
 func (l *lab) compare() {
 	l.t.Helper()
-	conn, err := connect(l.ctx, l.url, false)
+	conn, err := Connect(l.ctx, l.url, "test")
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	defer hangUp(conn)
-	tables, _, err := findTables(l.ctx, conn)
+	tables, _, err := FindTables(l.ctx, conn)
 	if err != nil {
 		l.t.Fatal(err)
 	}

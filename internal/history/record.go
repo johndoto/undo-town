@@ -14,6 +14,7 @@ package history
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -144,6 +145,30 @@ type Record struct {
 	Table string // Stopped: which table
 	Note  string // Start and Stopped: the reason, in plain words
 	Gap   bool   // Start: true if changes before this point may be missing
+}
+
+// UndoLabel makes the label that marks a transaction as the undo of record seq.
+// left says what could not be put back, or is "".
+func UndoLabel(seq uint64, left string) string {
+	if left == "" {
+		return fmt.Sprintf("undo %d", seq)
+	}
+	return fmt.Sprintf("undo %d: %s", seq, left)
+}
+
+// Undoes reads such a label. It returns 0 if r isn't an undo. Anyone can write
+// labels, so one that points forwards is not believed.
+func (r *Record) Undoes() (seq uint64, left string) {
+	rest, ok := strings.CutPrefix(r.Label, "undo ")
+	if !ok {
+		return 0, ""
+	}
+	number, left, _ := strings.Cut(rest, ": ")
+	seq, err := strconv.ParseUint(number, 10, 64)
+	if err != nil || seq == 0 || seq >= r.Seq {
+		return 0, ""
+	}
+	return seq, left
 }
 
 // Rows is the number of rows a transaction touched. A truncate counts as every

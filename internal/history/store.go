@@ -65,6 +65,7 @@ type Store struct {
 	snapshots []uint64
 	snapBytes int64
 	shapes    []shape
+	undos     map[uint64]undoing // by the record they undo
 	state     *State
 	mismatch  error
 	changed   chan struct{}
@@ -72,8 +73,15 @@ type Store struct {
 
 // shape is the set of tables in force from one Start record until the next.
 type shape struct {
-	start  *Record
-	tables map[string]*Table
+	start    *Record
+	systemID string
+	tables   map[string]*Table
+}
+
+// undoing is the newest undo of a record.
+type undoing struct {
+	by     uint64
+	partly bool
 }
 
 // Open reads the history in dir, creating the folder if needed. Every checksum is
@@ -92,7 +100,7 @@ func Open(dir string, opts Options) (*Store, error) {
 			return nil, err
 		}
 	}
-	s := &Store{dir: dir, opts: opts, changed: make(chan struct{}), state: NewState("", nil)}
+	s := &Store{dir: dir, opts: opts, changed: make(chan struct{}), undos: map[uint64]undoing{}, state: NewState("", nil)}
 	if err := s.load(); err != nil {
 		s.Close()
 		return nil, err
@@ -237,6 +245,7 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 			starts = append(starts, rec)
 		}
 		s.index = append(s.index, entryFor(rec, seg.size, len(payload), len(s.segs)-1))
+		s.noteUndo(rec)
 		seg.size += int64(frameHeader + len(payload))
 	}
 }
@@ -245,8 +254,31 @@ func entryFor(r *Record, off int64, size, seg int) entry {
 	return entry{off: off, time: r.Time.UnixMicro(), size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind}
 }
 
+func (s *Store) noteUndo(r *Record) {
+	if of, left := r.Undoes(); of > 0 {
+		s.undos[of] = undoing{by: r.Seq, partly: left != ""}
+	}
+}
+
+// Undone tells whether a record has been undone, and whether something had to be
+// left alone then. If the undo was itself undone, the record counts again.
+func (s *Store) Undone(seq uint64) (undone, partly bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.undos[seq]
+	if !ok {
+		return false, false
+	}
+	undone = true
+	// An undo is always newer than what it undoes, so this comes to an end.
+	for next, ok := s.undos[u.by]; ok; next, ok = s.undos[next.by] {
+		undone = !undone
+	}
+	return undone, undone && u.partly
+}
+
 func newShape(start *Record, st *State) shape {
-	sh := shape{start: start, tables: map[string]*Table{}}
+	sh := shape{start: start, systemID: st.SystemID, tables: map[string]*Table{}}
 	for name, t := range st.Tables {
 		sh.tables[name] = &t.Table
 	}
@@ -375,6 +407,7 @@ func (s *Store) commit(replace func()) error {
 	s.mu.Lock()
 	for i, r := range s.pending {
 		s.index = append(s.index, entryFor(r, seg.size, int(s.sizes[i]), len(s.segs)-1))
+		s.noteUndo(r)
 		seg.size += frameHeader + int64(s.sizes[i])
 		if replace == nil {
 			if err := s.state.Apply(r); err != nil && s.mismatch == nil {
@@ -463,6 +496,15 @@ func (s *Store) Tables(seq uint64) map[string]*Table {
 		return nil
 	}
 	return s.shapes[i-1].tables
+}
+
+// SameDatabase tells whether a record came from the database that is being
+// recorded now, and not from an earlier one.
+func (s *Store) SameDatabase(seq uint64) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	i := sort.Search(len(s.shapes), func(i int) bool { return s.shapes[i].start.Seq > seq })
+	return i > 0 && s.shapes[i-1].systemID == s.state.SystemID
 }
 
 // LastGap returns the newest Start record that followed a gap, or nil.

@@ -106,12 +106,12 @@ func (r *Recorder) Run(ctx context.Context) error {
 // session connects, makes sure history and slot belong together, and then
 // follows the feed until something breaks.
 func (r *Recorder) session(ctx context.Context) error {
-	sql, err := connect(ctx, r.url, false)
+	sql, err := connect(ctx, r.url, "undo-town recorder", false)
 	if err != nil {
 		return err
 	}
 	defer hangUp(sql)
-	repl, err := connect(ctx, r.url, true)
+	repl, err := connect(ctx, r.url, "undo-town recorder", true)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func (r *Recorder) whyStartOver(ctx context.Context, sql *pgx.Conn, systemID str
 
 // startOver makes a new slot and a full copy of the tables that fits it.
 func (r *Recorder) startOver(ctx context.Context, sql, repl *pgx.Conn, systemID, why string, gap bool) error {
-	tables, skipped, err := findTables(ctx, sql)
+	tables, skipped, err := FindTables(ctx, sql)
 	if err != nil {
 		return err
 	}

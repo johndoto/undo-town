@@ -389,3 +389,42 @@ func TestReadOnlyLeavesATornTailAlone(t *testing.T) {
 		t.Fatal("a reader changed the file")
 	}
 }
+
+func TestUndoneIsRemembered(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{})
+	begin(t, s) // record 1
+	say := func(label string) {
+		t.Helper()
+		if err := s.Append(&Record{Kind: Txn, LSN: 100 + s.Last(), Time: t0, Label: label, Changes: []Change{insert(int(s.Last()), "red")}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(seq uint64, undone, partly bool) {
+		t.Helper()
+		if u, p := s.Undone(seq); u != undone || p != partly {
+			t.Errorf("record %d: undone %v, partly %v", seq, u, p)
+		}
+	}
+	say("")                       // 2
+	say(UndoLabel(2, "one left")) // 3
+	say("undo 99")                // 4 points forwards: nonsense
+	say("undo me")                // 5 likewise
+	check(2, true, true)
+	check(99, false, false)
+	say(UndoLabel(3, "")) // 6 undoes the undo
+	check(2, false, false)
+	check(3, true, false)
+	s.Close()
+	s = open(t, dir, Options{})
+	check(2, false, false)
+	say(UndoLabel(6, "")) // 7 and that one too
+	check(2, true, true)
+	check(3, false, false)
+	if !s.SameDatabase(2) {
+		t.Error("it's the same database")
+	}
+}

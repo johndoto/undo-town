@@ -23,7 +23,7 @@ services:
   test:
     image: golang:1.26.12-alpine
     working_dir: /src
-    command: ["go", "test", "-tags", "integration", "-count=1", "-v", "./internal/recorder"]
+    command: ["go", "test", "-tags", "integration", "-count=1", "-v", "-p=1", "./internal/recorder", "./internal/undo"]
     environment:
       DATABASE_URL: postgres://test:test@db:5432/test
       CGO_ENABLED: "0"

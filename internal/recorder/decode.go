@@ -16,7 +16,8 @@ import (
 //
 //	SELECT pg_logical_emit_message(true, 'undo-town', 'some text');
 //
-// and it travels through the change feed with the changes themselves.
+// and it travels through the change feed with the changes themselves. The
+// townsfolk sign what they do with it, and an undo says what it undoes.
 const LabelPrefix = "undo-town"
 
 // decoder turns the messages of one replication session into whole transactions.

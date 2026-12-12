@@ -22,14 +22,14 @@ var plainText = map[string]string{
 	"client_encoding":    "UTF8",
 }
 
-// findTables reads the shape of every ordinary table in the public schema. It also
+// FindTables reads the shape of every ordinary table in the public schema. It also
 // returns the tables that can't be recorded, each with the reason:
 //
 //   - Without a primary key, rows can't be told apart.
 //   - With a generated column, Postgres 18 refuses every update and delete on the
 //     table as long as it is published with its old values. Recording a table must
 //     never break it, so it is left alone.
-func findTables(ctx context.Context, conn *pgx.Conn) (tables []history.Table, skipped []string, err error) {
+func FindTables(ctx context.Context, conn *pgx.Conn) (tables []history.Table, skipped []string, err error) {
 	rows, err := conn.Query(ctx, `
 		SELECT c.oid, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.atttypid, a.atttypmod,
 		       a.attnum = ANY (coalesce(i.indkey::int2[], '{}')) AS in_key, a.attgenerated <> '' AS generated
@@ -149,7 +149,13 @@ func copyTables(ctx context.Context, conn *pgx.Conn, snapshot string, st *histor
 	return tx.QueryRow(ctx, "SELECT now()").Scan(&st.Time)
 }
 
-func connect(ctx context.Context, url string, replication bool) (*pgx.Conn, error) {
+// Connect opens an ordinary connection on which values look exactly like the ones
+// in the history. The name is what Postgres shows in pg_stat_activity.
+func Connect(ctx context.Context, url, name string) (*pgx.Conn, error) {
+	return connect(ctx, url, name, false)
+}
+
+func connect(ctx context.Context, url, name string, replication bool) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, err
@@ -157,7 +163,7 @@ func connect(ctx context.Context, url string, replication bool) (*pgx.Conn, erro
 	for k, v := range plainText {
 		cfg.RuntimeParams[k] = v
 	}
-	cfg.RuntimeParams["application_name"] = "undo-town recorder"
+	cfg.RuntimeParams["application_name"] = name
 	cfg.ConnectTimeout = 5 * time.Second
 	if replication {
 		cfg.RuntimeParams["replication"] = "database"
