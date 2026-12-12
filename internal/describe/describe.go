@@ -89,9 +89,27 @@ func Text(r *history.Record, l Lookup) string {
 		if s := sameUpdate(r, l); s != "" {
 			return s
 		}
-		return tally(Counts(r))
+		return tally(r, l)
 	}
 	return ""
+}
+
+// evictions counts people who lost their home, if that is all that happened to
+// people in this transaction. It happens by itself when a building is deleted.
+func evictions(r *history.Record, l Lookup) int {
+	n := 0
+	for i := range r.Changes {
+		c := &r.Changes[i]
+		if c.Table != "people" {
+			continue
+		}
+		cols := changed(c, l)
+		if c.Op != history.Update || len(cols) != 1 || cols[0] != "home_id" || newRow(c, l)["home_id"] != "" {
+			return 0
+		}
+		n++
+	}
+	return n
 }
 
 // isMoveIn recognises a new building with its first inhabitant.
@@ -101,7 +119,9 @@ func isMoveIn(r *history.Record) bool {
 }
 
 // tally groups the counts by what was done: "Deleted 39 buildings and 10 shops, changed 64 people".
-func tally(counts []Count) string {
+func tally(r *history.Record, l Lookup) string {
+	counts := Counts(r)
+	evicted := evictions(r, l)
 	var some []Count // emptying an already empty table isn't worth a mention
 	for _, c := range counts {
 		if c.N > 0 {
@@ -116,13 +136,22 @@ func tally(counts []Count) string {
 	for _, v := range verbs {
 		var what []string
 		for _, c := range counts {
-			if c.Op == v.op {
+			if c.Op == v.op && !(evicted > 0 && c.Table == "people") {
 				what = append(what, amount(c.Table, c.N))
 			}
 		}
 		if len(what) > 0 {
 			parts = append(parts, v.word+" "+and(what))
 		}
+	}
+	if c := &r.Changes[0]; len(parts) == 1 && c.Op == history.Delete && c.Table == "buildings" && counts[0].N == 1 && len(counts) <= 2 && evicted > 0 {
+		parts[0] = one(c, l) // a single building has a name
+	}
+	switch {
+	case evicted == 1:
+		parts = append(parts, "1 person lost their home")
+	case evicted > 1:
+		parts = append(parts, fmt.Sprintf("%d people lost their homes", evicted))
 	}
 	s := strings.Join(parts, ", ")
 	if s == "" {
@@ -303,7 +332,7 @@ func one(c *history.Change, l Lookup) string {
 	case "trees":
 		kind := get(was, "kind", get(now, "kind", "tree"))
 		tree := article(kind)
-		if kind != "tree" {
+		if !strings.HasSuffix(kind, "tree") {
 			tree += " tree"
 		}
 		switch {

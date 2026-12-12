@@ -115,7 +115,7 @@ func (l *lab) catchUp() {
 	mark := fmt.Sprint("mark ", rand.Int64())
 	l.sql(`INSERT INTO "Strange ""name""" ("select") VALUES ($1)`, mark)
 	l.until("the marker", func() bool {
-		rs, err := l.store.List(0, 5)
+		rs, err := l.store.List(0, 5, 0)
 		if err != nil {
 			l.t.Fatal(err)
 		}
@@ -174,7 +174,7 @@ func (l *lab) compare() {
 
 func (l *lab) newest() *history.Record {
 	l.t.Helper()
-	rs, err := l.store.List(0, 1)
+	rs, err := l.store.List(0, 1, 0)
 	if err != nil || len(rs) == 0 {
 		l.t.Fatal(err)
 	}

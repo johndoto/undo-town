@@ -28,12 +28,12 @@ type Options struct {
 
 // entry is what the store remembers about a record without reading it again.
 type entry struct {
-	off     int64
-	time    int64 // microseconds
-	size    uint32
-	seg     uint32
-	changes uint32
-	kind    Kind
+	off  int64
+	time int64 // microseconds
+	size uint32
+	seg  uint32
+	rows uint32 // rows touched, counting every row a truncate removed
+	kind Kind
 }
 
 type segment struct {
@@ -164,7 +164,7 @@ func (s *Store) load() error {
 	}
 	s.state = st
 	for i := len(s.index) - 1; i >= 0 && len(s.snapshots) > 0 && uint64(i+1) > s.snapshots[len(s.snapshots)-1]; i-- {
-		s.sinceSnap += int(s.index[i].changes)
+		s.sinceSnap += int(s.index[i].rows)
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 }
 
 func entryFor(r *Record, off int64, size, seg int) entry {
-	return entry{off: off, time: r.Time.UnixMicro(), size: uint32(size), seg: uint32(seg), changes: uint32(len(r.Changes)), kind: r.Kind}
+	return entry{off: off, time: r.Time.UnixMicro(), size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind}
 }
 
 func newShape(start *Record, st *State) shape {
@@ -380,7 +380,7 @@ func (s *Store) commit(replace func()) error {
 			if err := s.state.Apply(r); err != nil && s.mismatch == nil {
 				s.mismatch = err
 			}
-			s.sinceSnap += len(r.Changes)
+			s.sinceSnap += r.Rows()
 		}
 	}
 	if replace != nil {
@@ -537,15 +537,16 @@ func (s *Store) Read(seq uint64) (*Record, error) {
 }
 
 // List returns up to limit records older than before, newest first. A before of 0
-// means the newest. Position records are left out: they aren't about the data.
-func (s *Store) List(before uint64, limit int) ([]*Record, error) {
+// means the newest. With minRows above 0 it returns only transactions that touched
+// at least that many rows. Position records are left out: they aren't about the data.
+func (s *Store) List(before uint64, limit, minRows int) ([]*Record, error) {
 	s.mu.RLock()
 	if n := uint64(len(s.index)) + 1; before == 0 || before > n {
 		before = n
 	}
 	var want []uint64
 	for seq := before - 1; seq > 0 && len(want) < limit; seq-- {
-		if s.index[seq-1].kind != Position {
+		if e := s.index[seq-1]; e.kind != Position && int(e.rows) >= minRows {
 			want = append(want, seq)
 		}
 	}

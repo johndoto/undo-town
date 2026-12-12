@@ -186,14 +186,15 @@ func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, out)
 }
 
-// history lists records, newest first: /api/history?before=120&limit=50
+// history lists records, newest first: /api/history?before=120&limit=50&min=5
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	before, _ := strconv.ParseUint(r.FormValue("before"), 10, 64)
 	limit, _ := strconv.Atoi(r.FormValue("limit"))
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	recs, err := s.store.List(before, limit)
+	minRows, _ := strconv.Atoi(r.FormValue("min"))
+	recs, err := s.store.List(before, limit, minRows)
 	if err != nil {
 		s.log.Error("listing history", "reason", err)
 		http.Error(w, "The history couldn't be read.", http.StatusInternalServerError)

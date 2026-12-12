@@ -345,8 +345,8 @@ func TestListSkipsPositions(t *testing.T) {
 	s.Append(&Record{Kind: Position, LSN: 115, Time: t0})
 	s.Append(&Record{Kind: Stopped, LSN: 115, Time: t0, Table: "houses", Note: "why"})
 	add(t, s, 120, insert(2, "red"))
-	got := func(before uint64, limit int) (out []uint64) {
-		rs, err := s.List(before, limit)
+	got := func(before uint64, limit, minRows int) (out []uint64) {
+		rs, err := s.List(before, limit, minRows)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -355,10 +355,14 @@ func TestListSkipsPositions(t *testing.T) {
 		}
 		return
 	}
-	if a := got(0, 10); !reflect.DeepEqual(a, []uint64{5, 4, 2, 1}) {
+	if a := got(0, 10, 0); !reflect.DeepEqual(a, []uint64{5, 4, 2, 1}) {
 		t.Fatal(a)
 	}
-	if a := got(4, 1); !reflect.DeepEqual(a, []uint64{2}) {
+	if a := got(4, 1, 0); !reflect.DeepEqual(a, []uint64{2}) {
+		t.Fatal(a)
+	}
+	add(t, s, 130, Change{Table: "houses", Op: Truncate}) // two rows
+	if a := got(0, 10, 2); !reflect.DeepEqual(a, []uint64{6}) {
 		t.Fatal(a)
 	}
 	s.View(func(st *State) {

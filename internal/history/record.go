@@ -144,3 +144,17 @@ type Record struct {
 	Note  string // Start and Stopped: the reason, in plain words
 	Gap   bool   // Start: true if changes before this point may be missing
 }
+
+// Rows is the number of rows a transaction touched. A truncate counts as every
+// row it removed.
+func (r *Record) Rows() int {
+	n := 0
+	for i := range r.Changes {
+		if r.Changes[i].Op == Truncate {
+			n += r.Changes[i].Removed
+		} else {
+			n++
+		}
+	}
+	return n
+}

@@ -1,0 +1,294 @@
+:root {
+  --ink: #3a2b38;
+  --soft: #6d5a66;
+  --paper: #fbf3df;
+  --paper-2: #f1e4c6;
+  --line: #dcc9a3;
+  --dusk: #33273a;
+  --dusk-2: #46364c;
+  --wood: #8d6748;
+  --wood-dark: #5f4435;
+  --red: #b3403c;
+  --gold: #ffd977;
+  --green: #4a7f43;
+  color-scheme: light;
+  font: 15px/1.4 ui-rounded, "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body { height: 100%; }
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--dusk);
+  color: var(--paper);
+}
+
+button, code { font: inherit; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* --- Top bar --- */
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px 8px;
+}
+
+h1 { line-height: 0; }
+#logo { height: 30px; image-rendering: pixelated; }
+.tagline { color: #cdbccb; flex: 1; }
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--dusk-2);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--gold);
+}
+
+.status[data-state="recording"]::before { background: #ee6a5f; animation: blink 2s steps(2, jump-none) infinite; }
+@keyframes blink { to { opacity: .35; } }
+
+/* --- Layout --- */
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 420px);
+  gap: 16px;
+  padding: 4px 18px 16px;
+}
+
+.stage {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The town keeps its shape and takes all the room it can get. */
+.frame {
+  --w: min(100%, (100vh - 150px) * 640 / 368);
+  position: relative;
+  align-self: center;
+  width: var(--w);
+  border: 4px solid var(--wood);
+  outline: 2px solid var(--wood-dark);
+  box-shadow: 0 0 0 4px var(--ink);
+  background: #86b760;
+  line-height: 0;
+}
+
+#town { width: 100%; aspect-ratio: 640 / 368; }
+
+.waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  line-height: 1.4;
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.waiting[hidden] { display: none; }
+
+.tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 260px;
+  padding: 7px 11px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  line-height: 1.35;
+  font-size: 14px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+.tip b { display: block; }
+
+/* --- Notices: things that must not be missed --- */
+
+#notices { position: absolute; z-index: 1; inset: 8px 8px auto; line-height: 1.4; }
+
+.notice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+}
+
+.notice button {
+  border: 2px solid var(--ink);
+  background: none;
+  color: inherit;
+  padding: 2px 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* --- Numbers under the town --- */
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+
+.numbers { display: flex; gap: 26px; }
+.numbers dt { font-size: 13px; color: #cdbccb; }
+.numbers dd { font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; min-width: 4.2ch; white-space: nowrap; }
+
+.try { font-size: 13px; color: #cdbccb; flex: 1 1 300px; }
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--dusk-2);
+  color: var(--paper);
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+/* --- The list --- */
+
+.diary {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  border: 4px solid var(--wood);
+  outline: 2px solid var(--wood-dark);
+  box-shadow: 0 0 0 4px var(--ink);
+}
+
+.diary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 8px 14px;
+  border-bottom: 2px solid var(--line);
+}
+
+h2 { font-size: 17px; }
+
+.filter { display: flex; }
+
+.filter button {
+  border: 2px solid var(--wood);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.filter button + button { margin-left: -2px; }
+.filter button[aria-pressed="true"] { background: var(--wood-dark); border-color: var(--wood-dark); color: var(--paper); }
+
+#feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  scrollbar-color: var(--wood) transparent;
+}
+
+.diary-foot {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--soft);
+  border-top: 2px solid var(--line);
+}
+
+.entry { border-bottom: 1px solid var(--paper-2); }
+.entry.fresh { animation: arrive .35s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(-12px); background: #fff3c4; } }
+
+.entry > button {
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 5px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry > button:hover { background: var(--paper-2); }
+.entry > button:focus-visible { outline-offset: -3px; outline-color: var(--red); }
+.entry canvas { image-rendering: pixelated; justify-self: center; }
+.entry .text { overflow-wrap: anywhere; }
+.entry time { font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+.entry.big { background: #fadfce; }
+.entry.big > button:hover { background: #f5d0ba; }
+.entry.big .text { font-weight: 650; }
+.entry.special { background: #fdeab5; }
+.entry.special .text { font-weight: 650; }
+
+.details {
+  padding: 2px 12px 12px 51px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.details ul { list-style: none; padding: 0; max-height: 260px; overflow-y: auto; }
+.details li { padding: 3px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
+.details .op { font-weight: 650; }
+.details .op-delete, .details .op-truncate { color: var(--red); }
+.details .op-insert { color: #356a30; }
+.details s { color: var(--soft); text-decoration-thickness: 1px; }
+.details .col { color: var(--soft); margin-left: 5px; }
+.details .where { color: var(--soft); margin-top: 6px; }
+
+.empty { padding: 24px 16px; color: var(--soft); }
+
+/* --- Narrow windows: the list goes below --- */
+
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  .frame { --w: 100%; }
+  .tagline { display: none; }
+  header { justify-content: space-between; }
+  .numbers { flex-wrap: wrap; gap: 10px 26px; }
+  .diary { height: 70vh; }
+}
+
+@media (max-width: 1250px) and (min-width: 901px) {
+  .frame { --w: min(100%, (100vh - 172px) * 640 / 368); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before { animation: none !important; }
+}
