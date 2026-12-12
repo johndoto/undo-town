@@ -30,13 +30,14 @@ type Options struct {
 
 // entry is what the store remembers about a record without reading it again.
 type entry struct {
-	off  int64
-	time int64 // commit time in microseconds, or that of an earlier record if it is later
-	size uint32
-	seg  uint32
-	rows uint32 // rows touched, counting every row a truncate removed
-	kind Kind
-	mark MarkKind
+	off      int64
+	time     int64 // commit time in microseconds, or that of an earlier record if it is later
+	size     uint32
+	seg      uint32
+	rows     uint32 // rows touched, counting every row a truncate removed
+	kind     Kind
+	mark     MarkKind
+	rowMarks uint64 // which rows it may have touched, see row.go
 }
 
 type segment struct {
@@ -116,16 +117,13 @@ func (s *Store) load() error {
 	if err != nil {
 		return err
 	}
-	var starts []*Record
 	for i, first := range firsts {
 		if want := uint64(len(s.index)) + 1; first != want {
 			return fmt.Errorf("history file %s should start at record %d: a file is missing", segmentName(first), want)
 		}
-		found, err := s.loadSegment(first, i == len(firsts)-1)
-		if err != nil {
+		if err := s.loadSegment(first, i == len(firsts)-1); err != nil {
 			return err
 		}
-		starts = append(starts, found...)
 	}
 	last := uint64(len(s.index))
 	s.nextSeq = last + 1
@@ -159,13 +157,6 @@ func (s *Store) load() error {
 		}
 	}
 
-	for _, r := range starts {
-		st, err := readSnapshot(s.dir, r.Seq)
-		if err != nil {
-			return fmt.Errorf("the snapshot that recording started from is unreadable: %w", err)
-		}
-		s.shapes = append(s.shapes, newShape(r, st))
-	}
 	if last == 0 {
 		return nil
 	}
@@ -180,9 +171,8 @@ func (s *Store) load() error {
 	return nil
 }
 
-// loadSegment checks one file and adds its records to the index. It returns the
-// Start records in it.
-func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err error) {
+// loadSegment checks one file and adds its records to the index.
+func (s *Store) loadSegment(first uint64, newest bool) error {
 	name := segmentName(first)
 	flag := os.O_RDWR
 	if s.opts.ReadOnly {
@@ -190,12 +180,12 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 	}
 	f, err := os.OpenFile(filepath.Join(s.dir, name), flag, 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, err
+		return err
 	}
 	seg := &segment{first: first, file: f, size: headerSize}
 	s.segs = append(s.segs, seg)
@@ -204,7 +194,7 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 	magic := make([]byte, headerSize)
 	if _, err := io.ReadFull(r, magic); err != nil || string(magic) != segmentMagic {
 		if newest && s.opts.ReadOnly && fi.Size() < headerSize {
-			return nil, nil // the writer is just starting this file
+			return nil // the writer is just starting this file
 		}
 		if newest && fi.Size() <= headerSize && !s.opts.ReadOnly {
 			// The machine died while starting this file. Nothing was in it yet.
@@ -212,18 +202,18 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 			s.segs = s.segs[:len(s.segs)-1]
 			nf, err := createSegment(s.dir, first)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			s.segs = append(s.segs, &segment{first: first, file: nf, size: headerSize})
-			return nil, nil
+			return nil
 		}
-		return nil, fmt.Errorf("%s is not a history file", name)
+		return fmt.Errorf("%s is not a history file", name)
 	}
 
 	for {
 		payload, err := readFrame(r, fi.Size()-seg.size)
 		if err == io.EOF {
-			return starts, nil
+			return nil
 		}
 		var rec *Record
 		if err == nil {
@@ -231,21 +221,25 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 		}
 		if err != nil {
 			if !newest || !(errors.Is(err, errTorn) || errors.Is(err, errCorrupt)) {
-				return nil, fmt.Errorf("history file %s is damaged at byte %d: %w", name, seg.size, err)
+				return fmt.Errorf("history file %s is damaged at byte %d: %w", name, seg.size, err)
 			}
 			if s.opts.ReadOnly {
-				return starts, nil
+				return nil
 			}
 			if err := f.Truncate(seg.size); err != nil {
-				return nil, err
+				return err
 			}
-			return starts, f.Sync()
+			return f.Sync()
 		}
 		if want := uint64(len(s.index)) + 1; rec.Seq != want {
-			return nil, fmt.Errorf("history file %s holds record %d where %d should be", name, rec.Seq, want)
+			return fmt.Errorf("history file %s holds record %d where %d should be", name, rec.Seq, want)
 		}
 		if rec.Kind == Start {
-			starts = append(starts, rec)
+			st, err := readSnapshot(s.dir, rec.Seq)
+			if err != nil {
+				return fmt.Errorf("the snapshot that recording started from is unreadable: %w", err)
+			}
+			s.shapes = append(s.shapes, newShape(rec, st))
 		}
 		s.index = append(s.index, s.entryFor(rec, seg.size, len(payload), len(s.segs)-1))
 		s.noteUndo(rec)
@@ -263,7 +257,7 @@ func (s *Store) entryFor(r *Record, off int64, size, seg int) entry {
 	if n := len(s.index); n > 0 {
 		at = max(at, s.index[n-1].time)
 	}
-	return entry{off: off, time: at, size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind, mark: s.markFor(r)}
+	return entry{off: off, time: at, size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind, mark: s.markFor(r), rowMarks: s.rowMarks(r)}
 }
 
 func (s *Store) noteUndo(r *Record) {

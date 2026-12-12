@@ -149,34 +149,92 @@ type Record struct {
 	Gap   bool   // Start: true if changes before this point may be missing
 }
 
-// UndoLabel makes the label that marks a transaction as the undo of record seq,
-// for example "undo 12 partly: The shop couldn't come back". The text says what
-// was left alone, if anything. Partly means that something is still missing.
-func UndoLabel(seq uint64, partly bool, left string) string {
-	label := fmt.Sprintf("undo %d", seq)
-	if partly {
+// KeyValues returns a row's primary key, one value per key column.
+func (t *Table) KeyValues(row Row) []string {
+	out := make([]string, len(t.Key))
+	for n, i := range t.Key {
+		out[n] = row[i].Text
+	}
+	return out
+}
+
+// ByKey makes a row of which only the primary key is filled in, to look others up
+// with. It returns nil if that isn't the right number of values.
+func (t *Table) ByKey(values []string) Row {
+	if len(values) != len(t.Key) {
+		return nil
+	}
+	row := make(Row, len(t.Columns))
+	for n, i := range t.Key {
+		row[i] = Text(values[n])
+	}
+	return row
+}
+
+// RepairKind says in which way a transaction put something back.
+type RepairKind string
+
+const (
+	WholeUndo RepairKind = "undo"        // it took back a whole transaction
+	RowUndo   RepairKind = "undo row of" // it took back what a transaction did to one row
+	Restore   RepairKind = "restore"     // it put a row or a table back as it was after a record
+)
+
+// Repair is what a label tells about a transaction that put something back.
+type Repair struct {
+	How    RepairKind
+	Of     uint64 // the record it goes back to, or 0 if this isn't a repair
+	Partly bool   // something is still missing
+	Left   string // what was left alone and why, if anything
+}
+
+// label writes a repair down, for example "undo 12 partly: The shop couldn't come back".
+func (p Repair) label() string {
+	label := fmt.Sprintf("%s %d", p.How, p.Of)
+	if p.Partly {
 		label += " partly"
 	}
-	if left != "" {
-		label += ": " + left
+	if p.Left != "" {
+		label += ": " + p.Left
 	}
 	return label
 }
 
-// Undoes reads such a label. It returns 0 if r isn't an undo. Anyone can write
-// labels, so one that points forwards is not believed.
+// These make the labels that mark a transaction as a repair.
+func UndoLabel(seq uint64, partly bool, left string) string {
+	return Repair{WholeUndo, seq, partly, left}.label()
+}
+func RowUndoLabel(seq uint64, partly bool, left string) string {
+	return Repair{RowUndo, seq, partly, left}.label()
+}
+func RestoreLabel(seq uint64, partly bool, left string) string {
+	return Repair{Restore, seq, partly, left}.label()
+}
+
+// Repairs reads such a label. Anyone can write labels, so one that points forwards
+// is not believed.
+func (r *Record) Repairs() Repair {
+	for _, how := range []RepairKind{RowUndo, WholeUndo, Restore} {
+		rest, ok := strings.CutPrefix(r.Label, string(how)+" ")
+		if !ok {
+			continue
+		}
+		number, left, _ := strings.Cut(rest, ": ")
+		number, partly := strings.CutSuffix(number, " partly")
+		seq, err := strconv.ParseUint(number, 10, 64)
+		if err == nil && seq > 0 && seq < r.Seq {
+			return Repair{how, seq, partly, left}
+		}
+	}
+	return Repair{}
+}
+
+// Undoes tells which record r takes back as a whole, or 0.
 func (r *Record) Undoes() (seq uint64, partly bool, left string) {
-	rest, ok := strings.CutPrefix(r.Label, "undo ")
-	if !ok {
-		return 0, false, ""
+	if p := r.Repairs(); p.How == WholeUndo {
+		return p.Of, p.Partly, p.Left
 	}
-	number, left, _ := strings.Cut(rest, ": ")
-	number, partly = strings.CutSuffix(number, " partly")
-	seq, err := strconv.ParseUint(number, 10, 64)
-	if err != nil || seq == 0 || seq >= r.Seq {
-		return 0, false, ""
-	}
-	return seq, partly, left
+	return 0, false, ""
 }
 
 // Rows is the number of rows a transaction touched. A truncate counts as every

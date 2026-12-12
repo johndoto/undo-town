@@ -58,7 +58,7 @@ type MarkKind byte
 const (
 	Unmarked MarkKind = iota
 	ByHand            // somebody's doing, not everyday life
-	Undoing           // the undo of another record
+	Undoing           // an undo, or something put back as it was
 	Trouble           // a gap in the history, or a table that is no longer recorded
 	Nothing           // it left every row as it was, so it isn't shown at all
 )
@@ -72,7 +72,7 @@ func (s *Store) markFor(r *Record) MarkKind {
 	case r.Same():
 		return Nothing
 	}
-	if of, _, _ := r.Undoes(); of > 0 {
+	if r.Repairs().Of > 0 {
 		return Undoing
 	}
 	return ByHand
