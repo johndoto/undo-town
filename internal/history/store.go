@@ -255,13 +255,13 @@ func entryFor(r *Record, off int64, size, seg int) entry {
 }
 
 func (s *Store) noteUndo(r *Record) {
-	if of, left := r.Undoes(); of > 0 {
-		s.undos[of] = undoing{by: r.Seq, partly: left != ""}
+	if of, partly, _ := r.Undoes(); of > 0 {
+		s.undos[of] = undoing{by: r.Seq, partly: partly}
 	}
 }
 
-// Undone tells whether a record has been undone, and whether something had to be
-// left alone then. If the undo was itself undone, the record counts again.
+// Undone tells whether a record has been undone, and whether something was still
+// missing then. If the undo was itself undone, the record counts again.
 func (s *Store) Undone(seq uint64) (undone, partly bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

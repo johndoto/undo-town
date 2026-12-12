@@ -54,7 +54,7 @@ services:
     mem_limit: 384m
     restart: unless-stopped
 
-  # The townsfolk. They only speak SQL and don't know they are being recorded.
+  # The townsfolk. They only speak SQL, and sign what they do with it.
   townsfolk:
     image: undo-town
     command: ["simulate"]

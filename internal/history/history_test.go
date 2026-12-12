@@ -409,19 +409,19 @@ func TestUndoneIsRemembered(t *testing.T) {
 			t.Errorf("record %d: undone %v, partly %v", seq, u, p)
 		}
 	}
-	say("")                       // 2
-	say(UndoLabel(2, "one left")) // 3
-	say("undo 99")                // 4 points forwards: nonsense
-	say("undo me")                // 5 likewise
+	say("")                             // 2
+	say(UndoLabel(2, true, "one left")) // 3
+	say("undo 99")                      // 4 points forwards: nonsense
+	say("undo me")                      // 5 likewise
 	check(2, true, true)
 	check(99, false, false)
-	say(UndoLabel(3, "")) // 6 undoes the undo
+	say(UndoLabel(3, false, "")) // 6 undoes the undo
 	check(2, false, false)
 	check(3, true, false)
 	s.Close()
 	s = open(t, dir, Options{})
 	check(2, false, false)
-	say(UndoLabel(6, "")) // 7 and that one too
+	say(UndoLabel(6, false, "someone left")) // 7 and that one too
 	check(2, true, true)
 	check(3, false, false)
 	if !s.SameDatabase(2) {

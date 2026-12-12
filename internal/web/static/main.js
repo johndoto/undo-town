@@ -1,5 +1,6 @@
 import { applyRecord, connect } from './data.js';
 import { el, Feed } from './feed.js';
+import { Oops, strike } from './oops.js';
 import { atHour, Scene } from './scene.js';
 import { drawLogo } from './sprites.js';
 
@@ -10,27 +11,66 @@ const scene = new Scene($('town'), await (await fetch('/town.map')).text());
 // ?hour=12 keeps the sun where it is, which is handy for pictures.
 const hour = new URLSearchParams(location.search).get('hour');
 if (hour !== null) scene.clock = () => atHour(Number(hour) || 0);
-const feed = new Feed($('feed'), (table, row) => scene.point(table, row));
+const oops = new Oops($('oops'));
+const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq) => oops.undo(seq) });
 let tables = {};
 let opened = false;
 
 connect({
-  load(fresh, seq) {
+  async load(fresh, seq) {
     tables = fresh;
     scene.show(tables, !opened || document.hidden);
     opened ||= seq > 0;
     $('waiting').hidden = seq > 0;
-    return feed.reset();
+    await feed.reset();
+    await offerLatest();
   },
   record(record) {
     // A hidden tab draws no frames, so don't line up animations for later.
     const quiet = document.hidden;
     applyRecord(tables, record, (t, row) => scene.put(t, row, quiet), (t, row) => scene.drop(t, row, quiet));
     feed.add(record);
+    for (const m of record.marks ?? []) feed.mark(m.seq, m.undone);
+    if (record.undoes) oops.settled(record.text, record.left);
+    else if (byHand(record)) oops.offer(record);
+    else if (record.kind === 'change' && !record.townsfolk) oops.say(NOTHING);
   },
   stats: showStats,
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
 });
+
+// --- Disasters and the way back ---
+
+// The townsfolk sign what they do. Anything else is somebody's doing, whether it
+// came from a button here or from psql, and may well have been a mistake.
+const NOTHING = 'That did nothing. There was nothing left to ruin.';
+const byHand = (r) => r.kind === 'change' && !r.townsfolk && !r.undoes && r.total > 0;
+
+// offerLatest looks for something that happened moments ago. The stream doesn't
+// carry changes of thousands of rows, and the page may have been opened just now.
+async function offerLatest() {
+  const res = await fetch('/api/history?limit=20');
+  if (!res.ok) return;
+  const latest = (await res.json()).find((r) => r.kind === 'change' && !r.townsfolk);
+  if (latest && byHand(latest) && !latest.undone && Date.now() - latest.time < 20_000) oops.offer(latest);
+}
+
+for (const d of await (await fetch('/api/disasters')).json()) {
+  const worst = !$('disasters').children.length;
+  const b = el('button', { type: 'button', className: worst ? 'disaster worst' : 'disaster', title: `${d.sql}\n\n${d.moral}` },
+    el('span', { className: 'label', textContent: d.label }), el('code', { textContent: d.sql }));
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const { rows } = await strike(d.id);
+      if (rows === 0) oops.say(NOTHING);
+    } catch (err) {
+      oops.say(err.message);
+    }
+    b.disabled = false;
+  });
+  $('disasters').append(b);
+}
 
 for (const b of document.querySelectorAll('.filter button')) {
   b.addEventListener('click', () => {

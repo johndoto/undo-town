@@ -147,28 +147,34 @@ type Record struct {
 	Gap   bool   // Start: true if changes before this point may be missing
 }
 
-// UndoLabel makes the label that marks a transaction as the undo of record seq.
-// left says what could not be put back, or is "".
-func UndoLabel(seq uint64, left string) string {
-	if left == "" {
-		return fmt.Sprintf("undo %d", seq)
+// UndoLabel makes the label that marks a transaction as the undo of record seq,
+// for example "undo 12 partly: The shop couldn't come back". The text says what
+// was left alone, if anything. Partly means that something is still missing.
+func UndoLabel(seq uint64, partly bool, left string) string {
+	label := fmt.Sprintf("undo %d", seq)
+	if partly {
+		label += " partly"
 	}
-	return fmt.Sprintf("undo %d: %s", seq, left)
+	if left != "" {
+		label += ": " + left
+	}
+	return label
 }
 
 // Undoes reads such a label. It returns 0 if r isn't an undo. Anyone can write
 // labels, so one that points forwards is not believed.
-func (r *Record) Undoes() (seq uint64, left string) {
+func (r *Record) Undoes() (seq uint64, partly bool, left string) {
 	rest, ok := strings.CutPrefix(r.Label, "undo ")
 	if !ok {
-		return 0, ""
+		return 0, false, ""
 	}
 	number, left, _ := strings.Cut(rest, ": ")
+	number, partly = strings.CutSuffix(number, " partly")
 	seq, err := strconv.ParseUint(number, 10, 64)
 	if err != nil || seq == 0 || seq >= r.Seq {
-		return 0, ""
+		return 0, false, ""
 	}
-	return seq, left
+	return seq, partly, left
 }
 
 // Rows is the number of rows a transaction touched. A truncate counts as every

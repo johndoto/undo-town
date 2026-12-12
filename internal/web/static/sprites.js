@@ -549,6 +549,9 @@ export function signIcon(trade) {
 export const flagIcon = () =>
   bitmap(['k.......', 'krrrrrr.', 'krwrrrr.', 'krrrrr..', 'krrrrrr.', 'k.......', 'k.......', 'k.......', 'k.......', 'kk......'], { k: INK, r: '#c4544b', w: '#f5a08f' });
 
+export const undoIcon = () =>
+  bitmap(['...k.......', '..kkk......', '.kwkkkkkk..', 'kwwwwwwwwk.', '.kwkkkkkwwk', '..kkk...kwk', '...k....kwk', '.....kkkwwk', '.....kwwwk.', '.....kkkk..'], { k: INK, w: '#8fce6f' });
+
 export const boomIcon = () =>
   bitmap(
     ['.....k.....', 'k...kok...k', 'kok.kok.kok', '.kookookok.', '..koyyyok..', 'kkoyywyyokk', '..koyyyok..', '.kookookok.', 'kok.kok.kok', 'k...kok...k', '.....k.....'],

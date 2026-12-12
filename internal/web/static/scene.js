@@ -158,7 +158,7 @@ export class Scene {
     if (now - (this.burstAt ?? -1e9) > 60) this.burst = 0;
     this.burstAt = now;
     this.burst += 1;
-    return this.burst < 4 ? 0 : Math.min(this.burst * 14, 900) * rand(0.6, 1.1);
+    return this.burst < 4 ? 0 : Math.min(this.burst * 26, 1400) * rand(0.6, 1.1);
   }
 
   // --- Marks and dust ---

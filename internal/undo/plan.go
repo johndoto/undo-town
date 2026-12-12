@@ -114,7 +114,7 @@ func decide(s step, t *history.Table, now history.Row) (*history.Change, *descri
 		case slices.Equal(now, s.before):
 			return nil, nil
 		}
-		return nil, leave(describe.Taken)
+		return nil, leave(describe.Returned)
 	case s.before == nil: // added, so take it away
 		switch {
 		case now == nil:

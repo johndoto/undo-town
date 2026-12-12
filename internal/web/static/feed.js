@@ -20,10 +20,10 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-d
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 export class Feed {
-  // point(table, row) is called when an entry is pointed at.
-  constructor(list, point) {
+  // on = { point(table, row), undo(seq) }: an entry is pointed at, or should be undone.
+  constructor(list, on) {
     this.list = list;
-    this.point = point;
+    this.on = on;
     this.min = 0;
     this.oldest = 0; // record number of the last entry, or 0 if there is none
     this.done = false; // true once the very first record is shown
@@ -87,24 +87,53 @@ export class Feed {
     }
   }
 
+  // mark notes that a record was undone ("yes" or "partly"), or that it counts
+  // again ("").
+  mark(seq, undone) {
+    const li = this.list.querySelector(`[data-seq="${seq}"]`);
+    if (!li) return;
+    li.dataset.undone = undone;
+    const badge = li.querySelector('.badge');
+    badge.textContent = { yes: 'Undone', partly: 'Partly undone' }[undone] ?? '';
+    badge.hidden = !undone;
+    // After a partial undo it can be worth another try, once the way is free.
+    for (const b of li.querySelectorAll('.undo-entry')) b.hidden = undone === 'yes';
+  }
+
+  undoButton(r, li) {
+    const b = el('button', { type: 'button', className: 'undo-entry', textContent: 'Undo', title: 'Take back this one change and keep everything since', hidden: li.dataset.undone === 'yes' });
+    b.addEventListener('click', () => this.on.undo(r.seq));
+    return b;
+  }
+
   entry(r) {
-    const li = el('li', { className: 'entry', dataset: { seq: r.seq } });
+    const li = el('li', { className: 'entry', dataset: { seq: r.seq, undone: r.undone ?? '' } });
     if (r.kind !== 'change') li.classList.add('special');
+    else if (r.undoes) li.classList.add('undoing');
     else if (r.total >= BIG) li.classList.add('big');
-    const button = el('button', { type: 'button', ariaExpanded: 'false' },
+    // Somebody's doing gets its undo button in plain sight, ordinary life has it
+    // among the details.
+    const loud = r.kind === 'change' && r.total > 0 && !r.townsfolk;
+    const button = el('button', { type: 'button', className: 'what', ariaExpanded: 'false' },
       icon(r),
-      el('span', { className: 'text', textContent: r.text }),
+      el('span', { className: 'text' }, r.text,
+        el('span', { className: 'badge', hidden: !r.undone, textContent: r.undone === 'partly' ? 'Partly undone' : 'Undone' })),
       el('time', { dateTime: new Date(r.time).toISOString(), title: full.format(r.time), textContent: clock.format(r.time) }));
     button.addEventListener('click', () => {
       const open = li.querySelector('.details');
       if (open) open.remove();
-      else li.append(details(r));
+      else {
+        const box = details(r);
+        if (r.kind === 'change' && !loud) box.append(this.undoButton(r, li));
+        li.append(box);
+      }
       button.ariaExpanded = String(!open);
     });
     button.addEventListener('pointerenter', () => {
-      for (const c of (r.changes ?? []).slice(0, 40)) if (c.new ?? c.old) this.point(c.table, c.new ?? c.old);
+      for (const c of (r.changes ?? []).slice(0, 40)) if (c.new ?? c.old) this.on.point(c.table, c.new ?? c.old);
     });
     li.append(button);
+    if (loud) li.append(this.undoButton(r, li));
     return li;
   }
 }
@@ -119,6 +148,7 @@ function details(r) {
     if (more > 0 && !r.counts.some((c) => c.op === 'truncate')) ul.append(el('li', { textContent: `and ${more} more` }));
     box.append(ul);
   }
+  if (r.undoes) box.append(el('p', { textContent: `This took back record ${r.undoes}. ${r.left ?? 'Nothing had to be left alone.'}` }));
   const where = r.xid ? `Record ${r.seq}, transaction ${r.xid}, at ${r.lsn} in Postgres's log` : `Record ${r.seq}, at ${r.lsn} in Postgres's log`;
   box.append(el('p', { className: 'where', textContent: where }));
   return box;
@@ -150,6 +180,7 @@ function icon(r) {
   const row = first?.new ?? first?.old ?? {};
   const place = (img) => g.drawImage(img, Math.round((15 - img.width) / 2), 15 - img.height);
   if (r.kind !== 'change') place(art.flagIcon());
+  else if (r.undoes) place(art.undoIcon());
   else if (first?.op === 'truncate') place(art.boomIcon());
   else if (first?.table === 'people') place(art.person(row, 0, false));
   else if (first?.table === 'trees') g.drawImage(art.tree(row.kind, 1, 0), -6, -21);

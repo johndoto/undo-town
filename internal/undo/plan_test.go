@@ -85,7 +85,7 @@ func TestDecide(t *testing.T) {
 	}{
 		"deleted, still gone":                 {step{"houses", red, nil}, nil, &history.Change{Table: "houses", Op: history.Insert, New: red}, "", nil},
 		"deleted, already back":               {step{"houses", red, nil}, red, nil, "", nil},
-		"deleted, another has its number":     {step{"houses", red, nil}, teal, nil, describe.Taken, nil},
+		"deleted, back but different":         {step{"houses", red, nil}, teal, nil, describe.Returned, nil},
 		"added, untouched since":              {step{"houses", nil, red}, red, &history.Change{Table: "houses", Op: history.Delete, Old: red}, "", nil},
 		"added, already gone":                 {step{"houses", nil, red}, nil, nil, "", nil},
 		"added, changed since":                {step{"houses", nil, red}, teal, nil, describe.Changed, nil},

@@ -17,6 +17,7 @@ import (
 	"undo-town/internal/history"
 	"undo-town/internal/recorder"
 	"undo-town/internal/town"
+	"undo-town/internal/undo"
 )
 
 //go:embed static
@@ -28,10 +29,12 @@ type Server struct {
 	store *history.Store
 	rec   *recorder.Recorder
 	log   *slog.Logger
+	url   string // the live database, for undo and for disasters
+	undo  *undo.Undoer
 }
 
-func New(store *history.Store, rec *recorder.Recorder, log *slog.Logger) *Server {
-	return &Server{store, rec, log}
+func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
+	return &Server{store, rec, log, databaseURL, undo.New(databaseURL, store)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -48,10 +51,15 @@ func (s *Server) Handler() http.Handler {
 	page.HandleFunc("GET /api/state", s.state)
 	page.HandleFunc("GET /api/history", s.history)
 	page.HandleFunc("GET /api/events", s.events)
+	page.HandleFunc("GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) })
+	page.HandleFunc("POST /api/disasters/{id}", s.strike)
+	page.HandleFunc("POST /api/undo/{seq}", s.takeBack)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", s.metrics)
-	mux.Handle("/", localOnly(page))
+	// There are no logins, so any page on the web could try to send a visitor's
+	// browser here. Requests that change something must come from our own page.
+	mux.Handle("/", localOnly(http.NewCrossOriginProtection().Handler(page)))
 	return mux
 }
 
@@ -95,20 +103,63 @@ type jsonRecord struct {
 	Counts  []describe.Count `json:"counts,omitempty"`
 	Total   int              `json:"total"` // rows touched, however many are listed
 	Changes []jsonChange     `json:"changes,omitempty"`
+
+	Townsfolk bool       `json:"townsfolk,omitempty"` // ordinary life, not somebody's doing
+	Undone    string     `json:"undone,omitempty"`    // "yes", or "partly" if something is still missing
+	Undoes    uint64     `json:"undoes,omitempty"`    // this is the undo of that record
+	Left      string     `json:"left,omitempty"`      // what that undo left alone, and why
+	Marks     []jsonMark `json:"marks,omitempty"`     // records that this one changes the Undone of
+}
+
+type jsonMark struct {
+	Seq    uint64 `json:"seq"`
+	Undone string `json:"undone"`
+}
+
+func (s *Server) undone(seq uint64) string {
+	switch undone, partly := s.store.Undone(seq); {
+	case partly:
+		return "partly"
+	case undone:
+		return "yes"
+	}
+	return ""
+}
+
+// marks follows an undo back to what it undid. If that was an undo as well, then
+// what that one had undone counts again, and so on.
+func (s *Server) marks(r *history.Record) (out []jsonMark) {
+	for {
+		of, _, _ := r.Undoes()
+		if of == 0 {
+			return out
+		}
+		out = append(out, jsonMark{of, s.undone(of)})
+		next, err := s.store.Read(of)
+		if err != nil {
+			return out
+		}
+		r = next
+	}
 }
 
 // lsnText prints a log position the way Postgres does.
 func lsnText(v uint64) string { return fmt.Sprintf("%X/%X", v>>32, uint32(v)) }
 
+// lookup helps to put a record into words.
+func (s *Server) lookup(seq uint64) describe.Lookup {
+	tables := s.store.Tables(seq)
+	return describe.Lookup{Table: func(name string) *history.Table { return tables[name] }, Building: s.buildingName}
+}
+
 // describe turns a record into JSON, with at most limit of its changes.
 func (s *Server) describe(r *history.Record, limit int) jsonRecord {
 	tables := s.store.Tables(r.Seq)
-	look := describe.Lookup{
-		Table:    func(name string) *history.Table { return tables[name] },
-		Building: s.buildingName,
-	}
+	look := s.lookup(r.Seq)
 	out := jsonRecord{Seq: r.Seq, Kind: r.Kind.String(), Time: r.Time.UnixMilli(), LSN: lsnText(r.LSN),
-		XID: r.XID, Gap: r.Gap, Text: describe.Text(r, look), Counts: describe.Counts(r)}
+		XID: r.XID, Gap: r.Gap, Text: describe.Text(r, look), Counts: describe.Counts(r),
+		Townsfolk: r.Label == town.Signature, Undone: s.undone(r.Seq), Marks: s.marks(r)}
+	out.Undoes, _, out.Left = r.Undoes()
 	for _, c := range out.Counts {
 		out.Total += c.N
 	}

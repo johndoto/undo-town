@@ -32,8 +32,8 @@ var Disasters = []Disaster{
 // ErrNoSuchDisaster means that the id isn't in Disasters.
 var ErrNoSuchDisaster = errors.New("there is no such disaster")
 
-// Strike runs a disaster for real and returns the number of rows Postgres
-// reported, which is 0 for a TRUNCATE.
+// Strike runs a disaster for real and returns the number of rows it hit. Postgres
+// doesn't count them for a TRUNCATE, and then it returns -1.
 func Strike(ctx context.Context, conn *pgx.Conn, id string) (int64, error) {
 	for _, d := range Disasters {
 		if d.ID != id {
@@ -44,6 +44,9 @@ func Strike(ctx context.Context, conn *pgx.Conn, id string) (int64, error) {
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "40P01" && try < 5 {
 				continue // we and the townsfolk were waiting for each other
+			}
+			if tag.String() == "TRUNCATE TABLE" {
+				return -1, err
 			}
 			return tag.RowsAffected(), err
 		}

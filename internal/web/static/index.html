@@ -23,7 +23,9 @@
         <canvas id="town" role="img" aria-label="A pixel town seen from above, drawn from the database as it is right now"></canvas>
         <p id="waiting" class="waiting">Looking for the town</p>
         <div id="tip" class="tip" hidden></div>
+        <div id="oops" class="oops" hidden></div>
       </div>
+      <div id="disasters" class="disasters" role="group" aria-label="Disasters. Each one really happens, and each can be undone."></div>
       <div class="strip">
         <dl class="numbers">
           <div title="Rows changed per second, averaged over the last ten seconds">
@@ -39,8 +41,7 @@
             <dt>Disk used</dt><dd id="n-disk">-</dd>
           </div>
         </dl>
-        <p class="try">Have a go: run <code>docker compose exec db psql -U town town</code>
-          and type <code>UPDATE buildings SET roof = 'gold';</code></p>
+        <p class="try">Or do it by hand, in <code>docker compose exec db psql -U town town</code></p>
       </div>
     </section>
 

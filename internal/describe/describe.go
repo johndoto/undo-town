@@ -5,6 +5,7 @@ package describe
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"undo-town/internal/history"
@@ -76,7 +77,7 @@ func Text(r *history.Record, l Lookup) string {
 	case history.Stopped:
 		return fmt.Sprintf("No longer recording %s: %s", r.Table, r.Note)
 	case history.Txn:
-		if of, _ := r.Undoes(); of > 0 && len(r.Changes) > 0 {
+		if of, _, _ := r.Undoes(); of > 0 && len(r.Changes) > 0 {
 			return undone(r, l)
 		}
 		if len(r.Changes) == 1 || isMoveIn(r) {
@@ -147,8 +148,14 @@ func tally(r *history.Record, l Lookup) string {
 			parts = append(parts, v.word+" "+and(what))
 		}
 	}
-	if c := &r.Changes[0]; len(parts) == 1 && c.Op == history.Delete && c.Table == "buildings" && counts[0].N == 1 && len(counts) <= 2 && evicted > 0 {
-		parts[0] = one(c, l) // a single building has a name
+	if c := &r.Changes[0]; len(parts) == 1 && c.Op == history.Delete && c.Table == "buildings" && counts[0].N == 1 {
+		// A single building has a name.
+		rest := slices.DeleteFunc(slices.Clone(counts[1:]), func(c Count) bool { return c.Table == "people" && evicted > 0 })
+		if len(rest) == 0 {
+			parts[0] = one(c, l)
+		} else if len(rest) == 1 && rest[0] == (Count{"shops", "delete", 1}) {
+			parts[0] = one(c, l) + " and its shop"
+		}
 	}
 	switch {
 	case evicted == 1:

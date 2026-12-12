@@ -154,7 +154,7 @@ func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, steps 
 	}
 	// Sign it, so that the history knows what this was and what was left alone.
 	left := describe.LeftAlone(j.res.Left, describe.Lookup{Table: func(n string) *history.Table { return j.tables[n] }})
-	if _, err := tx.Exec(ctx, "SELECT pg_logical_emit_message(true, $1, $2)", recorder.LabelPrefix, history.UndoLabel(seq, left)); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_logical_emit_message(true, $1, $2)", recorder.LabelPrefix, history.UndoLabel(seq, describe.Missing(j.res.Left), left)); err != nil {
 		return nil, err
 	}
 	return &j.res, tx.Commit(ctx)
@@ -416,7 +416,7 @@ func (j *job) try(ctx context.Context, c *history.Change) (*blocked, error) {
 		return &blocked{why: describe.Gone}, nil
 	}
 	var pe *pgconn.PgError
-	if !errors.As(err, &pe) || pe.Code[:2] != "23" && pe.Code != "P0001" {
+	if !errors.As(err, &pe) || !isObstacle(pe) {
 		return nil, err
 	}
 	if _, err := j.conn.Exec(ctx, "ROLLBACK TO SAVEPOINT one_row").ReadAll(); err != nil {
@@ -436,6 +436,31 @@ func (j *job) try(ctx context.Context, c *history.Change) (*blocked, error) {
 	return &blocked{why: describe.Refused, detail: pe.Message}, nil
 }
 
+// tryAll makes many changes in one go, which is far quicker than one by one. If
+// anything is in the way of any of them it makes none and returns false.
+func (j *job) tryAll(ctx context.Context, cs []history.Change) (bool, error) {
+	b := &pgconn.Batch{}
+	for i := range cs {
+		j.statement(&cs[i]).into(b)
+	}
+	results, err := j.conn.ExecBatch(ctx, b).ReadAll()
+	ok := err == nil && !slices.ContainsFunc(results, func(r *pgconn.Result) bool { return r.CommandTag.RowsAffected() == 0 })
+	var pe *pgconn.PgError
+	if err != nil && (!errors.As(err, &pe) || !isObstacle(pe)) {
+		return false, err
+	}
+	next := "ROLLBACK TO SAVEPOINT one_row"
+	if ok {
+		next = "RELEASE SAVEPOINT one_row; SAVEPOINT one_row"
+	}
+	_, err = j.conn.Exec(ctx, next).ReadAll()
+	return ok, err
+}
+
+// isObstacle tells a broken rule (a constraint, or a trigger that objects) from
+// real trouble such as a deadlock or a lost connection.
+func isObstacle(pe *pgconn.PgError) bool { return pe.Code[:2] == "23" || pe.Code == "P0001" }
+
 // apply makes the changes. Foreign keys and unique columns demand a certain order,
 // such as houses before the people who live in them. Instead of working out that
 // order, it goes over what is left again for as long as that gets anywhere.
@@ -446,15 +471,25 @@ func (j *job) apply(ctx context.Context, todo []history.Change) error {
 	for len(todo) > 0 {
 		var again []history.Change
 		var why []*blocked
-		for _, c := range todo {
-			b, err := j.try(ctx, &c)
+		for part := range slices.Chunk(todo, 200) {
+			ok, err := j.tryAll(ctx, part)
 			if err != nil {
 				return err
 			}
-			if b == nil {
-				j.res.Changes = append(j.res.Changes, c)
-			} else {
-				again, why = append(again, c), append(why, b)
+			if ok {
+				j.res.Changes = append(j.res.Changes, part...)
+				continue
+			}
+			for _, c := range part {
+				b, err := j.try(ctx, &c)
+				if err != nil {
+					return err
+				}
+				if b == nil {
+					j.res.Changes = append(j.res.Changes, c)
+				} else {
+					again, why = append(again, c), append(why, b)
+				}
 			}
 		}
 		if len(again) == len(todo) {

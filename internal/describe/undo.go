@@ -14,7 +14,8 @@ type Reason string
 const (
 	Changed     Reason = "changed"      // it was changed again since
 	Gone        Reason = "gone"         // it was deleted since
-	Taken       Reason = "taken"        // a newer row has its number, or its place on the map
+	Returned    Reason = "returned"     // it's there again, but not as it was
+	Taken       Reason = "taken"        // a newer row has something only one can have, such as its place on the map
 	Orphan      Reason = "orphan"       // what it belongs to is gone
 	InUse       Reason = "in use"       // newer rows belong to it
 	Reshaped    Reason = "reshaped"     // the table isn't what it was
@@ -29,6 +30,12 @@ type Left struct {
 	Reason  Reason
 	Columns []string // if it's only about these, the rest of the row was put back
 	Detail  string   // Refused: what Postgres said
+}
+
+// Missing tells whether something is still missing after an undo. Where a newer
+// change was kept nothing is: that is how it should be.
+func Missing(left []Left) bool {
+	return slices.ContainsFunc(left, func(l Left) bool { return l.Reason != Changed && l.Reason != Gone && l.Reason != Returned })
 }
 
 // undone describes a transaction that takes back another one.
@@ -90,6 +97,13 @@ func undone(r *history.Record, l Lookup) string {
 				row = p.changes[0].Old
 			}
 			names[0] = describeRow(p.changes[0], named(p.changes[0], row, l))
+		}
+		if c := p.changes; len(c) == 2 && c[0].Op != history.Update && c[0].Table == "buildings" && c[1].Table == "shops" {
+			row := c[0].New
+			if row == nil {
+				row = c[0].Old
+			}
+			names = []string{describeRow(c[0], named(c[0], row, l)), "its shop"}
 		}
 		if len(names) > 0 {
 			parts = append(parts, fmt.Sprintf(p.word, and(names)))
@@ -186,7 +200,12 @@ func whyLeft(table string, why Reason, columns []string, detail string, n int) s
 		}
 		return fmt.Sprintf("%s left alone because %s %s changed again since", was, it, plural(n, "was", "were"))
 	case Gone:
+		if table == "people" {
+			return plural(n, "has", "have") + " left town since"
+		}
 		return fmt.Sprintf("%s left alone because %s gone by now", was, itIs)
+	case Returned:
+		return plural(n, "is", "are") + " back already, and changed since"
 	case Taken:
 		return fmt.Sprintf("couldn't come back because something newer has taken %s place", its)
 	case Orphan:

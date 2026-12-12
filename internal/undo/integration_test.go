@@ -139,7 +139,7 @@ func (l *lab) takeBack(seq uint64) (uint64, string) {
 	var left string
 	l.until("the undo to be recorded", func() bool {
 		l.store.Range(before+1, l.store.Last(), func(x *history.Record) error {
-			if of, note := x.Undoes(); of == seq {
+			if of, _, note := x.Undoes(); of == seq {
 				r, left = x, note
 			}
 			return nil
@@ -253,7 +253,7 @@ func TestLaterChangesAreKept(t *testing.T) {
 	l.sql(`INSERT INTO trees (kind, x, y) VALUES ('oak', 98, 98)`)
 
 	_, left := l.takeBack(seq)
-	for _, want := range []string{"kept the new home they found since", "gone by now", plot["name"] + " couldn't come back because something newer has taken its place"} {
+	for _, want := range []string{"kept the new home they found since", "left town since", plot["name"] + " couldn't come back because something newer has taken its place"} {
 		if !strings.Contains(left, want) {
 			t.Errorf("should say %q, but says %q", want, left)
 		}

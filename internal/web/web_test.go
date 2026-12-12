@@ -27,7 +27,7 @@ func setup(t *testing.T) (*history.Store, *httptest.Server) {
 	if err := store.Begin(st, "Recording started", false); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(store, recorder.New("", store, slog.Default()), slog.Default()).Handler())
+	srv := httptest.NewServer(New(store, recorder.New("", store, slog.Default()), "postgres://nobody@127.0.0.1:1/none", slog.Default()).Handler())
 	t.Cleanup(func() { srv.Close(); store.Close() })
 	return store, srv
 }
@@ -153,5 +153,75 @@ func TestOtherHostNamesAreRefused(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatal(res.Status)
+	}
+}
+
+func post(t *testing.T, url string, header ...string) int {
+	t.Helper()
+	req, _ := http.NewRequest("POST", url, nil)
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+func TestOnlyOurOwnPageMayChangeThings(t *testing.T) {
+	_, srv := setup(t)
+	for _, path := range []string{"/api/undo/1", "/api/disasters/nonsense"} {
+		if got := post(t, srv.URL+path, "Origin", "https://evil.example"); got != http.StatusForbidden {
+			t.Errorf("%s from another site: %d", path, got)
+		}
+		if got := post(t, srv.URL+path, "Sec-Fetch-Site", "cross-site"); got != http.StatusForbidden {
+			t.Errorf("%s from another site: %d", path, got)
+		}
+		if got := post(t, srv.URL+path, "Origin", srv.URL); got == http.StatusForbidden {
+			t.Errorf("%s from our own page was refused", path)
+		}
+	}
+	// A link or a picture on another site can only GET.
+	res, err := http.Get(srv.URL + "/api/undo/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Error("undo must not answer to GET")
+	}
+}
+
+func TestUndoMarks(t *testing.T) {
+	store, srv := setup(t)
+	sign := func(label string) {
+		t.Helper()
+		n := store.Last()
+		store.Append(&history.Record{Kind: history.Txn, LSN: n + 1, Label: label, Changes: []history.Change{
+			{Table: "trees", Op: history.Insert, New: history.Row{history.Text(fmt.Sprint(n)), history.Text("oak")}}}})
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sign("townsfolk")                                    // 2
+	sign(history.UndoLabel(2, true, "One was too far.")) // 3
+	next := listen(t, srv.URL+"/api/events?after=1")
+	var r jsonRecord
+	json.Unmarshal([]byte(next("record").data), &r)
+	if !r.Townsfolk || r.Undone != "partly" {
+		t.Errorf("%+v", r)
+	}
+	r = jsonRecord{}
+	json.Unmarshal([]byte(next("record").data), &r)
+	if r.Townsfolk || r.Undoes != 2 || r.Left != "One was too far." || len(r.Marks) != 1 || r.Marks[0] != (jsonMark{2, "partly"}) {
+		t.Errorf("%+v", r)
+	}
+	sign(history.UndoLabel(3, false, "")) // 4
+	r = jsonRecord{}
+	json.Unmarshal([]byte(next("record").data), &r)
+	if len(r.Marks) != 2 || r.Marks[0] != (jsonMark{3, "yes"}) || r.Marks[1] != (jsonMark{2, ""}) {
+		t.Errorf("%+v", r.Marks)
 	}
 }
