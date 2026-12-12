@@ -70,7 +70,7 @@ func env(name, otherwise string) string {
 }
 
 func record(ctx context.Context, log *slog.Logger) error {
-	store, err := history.Open(env("HISTORY_DIR", "history-data"), history.Options{})
+	store, err := history.Open(env("HISTORY_DIR", "history-data"), history.Options{Everyday: town.Signature})
 	if err != nil {
 		return err
 	}

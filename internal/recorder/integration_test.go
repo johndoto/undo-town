@@ -130,8 +130,8 @@ func (l *lab) catchUp() {
 	})
 }
 
-// compare checks our copy against the real tables, value by value.
-func (l *lab) compare() {
+// copyReal reads the real tables straight from the database, as they are right now.
+func (l *lab) copyReal() *history.State {
 	l.t.Helper()
 	conn, err := Connect(l.ctx, l.url, "test")
 	if err != nil {
@@ -155,6 +155,13 @@ func (l *lab) compare() {
 	if err := copyTables(l.ctx, conn, snapshot, real); err != nil {
 		l.t.Fatal(err)
 	}
+	return real
+}
+
+// compare checks our copy against the real tables, value by value.
+func (l *lab) compare() {
+	l.t.Helper()
+	real := l.copyReal()
 	if err := l.store.Mismatch(); err != nil {
 		l.t.Error(err)
 	}
@@ -289,6 +296,124 @@ func TestRestartsLoseAndRepeatNothing(t *testing.T) {
 	}
 	l.compare()
 	t.Logf("%d restarts during %d transactions", restarts, writers*each)
+}
+
+// This is the promise behind the slider. While writers are busy with every kind of
+// change, the real tables are copied at many moments. Afterwards each of those
+// moments is looked up by its time, rebuilt from the files, and has to be the same
+// in every value of every row.
+func TestPastMomentsMatchTheRealTables(t *testing.T) {
+	l := newLab(t)
+	const writers, moments = 4, 60
+
+	// The writers stand still while a copy is made, or nobody could say which of
+	// the transactions that are committing right then belong to that moment.
+	var gate sync.RWMutex
+	ctx, stop := context.WithCancel(l.ctx)
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Go(func() {
+			r := rand.New(rand.NewPCG(uint64(w), 4))
+			for i := 0; ctx.Err() == nil; i++ {
+				a, b := 10+r.IntN(40), 10+r.IntN(40)
+				var qs []string
+				switch n := r.IntN(100); {
+				case n < 35:
+					qs = []string{fmt.Sprintf(`INSERT INTO parent VALUES (%d, 'w%d-%d', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name`, a, w, i)}
+				case n < 60: // a row and one that needs it, together
+					qs = []string{fmt.Sprintf(`INSERT INTO parent VALUES (%d, 'new', repeat('y', %d)) ON CONFLICT DO NOTHING`, a, r.IntN(4000)),
+						fmt.Sprintf(`INSERT INTO child VALUES (%d, '%d', %d) ON CONFLICT DO NOTHING`, r.IntN(50), w, a)}
+				case n < 75: // takes its children along
+					qs = []string{fmt.Sprintf(`DELETE FROM parent WHERE id = %d`, a)}
+				case n < 85: // the key itself changes
+					qs = []string{fmt.Sprintf(`UPDATE child SET a = a + 100 WHERE a = %d AND b = '%d'`, r.IntN(50), w)}
+				case n < 92:
+					qs = []string{`UPDATE odd SET n = n + 1, at = clock_timestamp(), list = array_append(list[1:3], 'ü'), raw = raw || '\x01' WHERE id = 1`}
+				case n < 97: // many rows at once
+					qs = []string{fmt.Sprintf(`UPDATE parent SET name = 'all %d' WHERE id BETWEEN %d AND %d`, i, min(a, b), max(a, b))}
+				case n < 99: // there and back again
+					qs = []string{fmt.Sprintf(`DELETE FROM child WHERE b = '%d'`, w), fmt.Sprintf(`INSERT INTO child VALUES (%d, '%d', NULL)`, a, w)}
+				default:
+					qs = []string{`TRUNCATE child`}
+				}
+				gate.RLock()
+				err := pgx.BeginFunc(l.ctx, l.db, func(tx pgx.Tx) error {
+					for _, q := range qs {
+						if _, err := tx.Exec(l.ctx, q); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+				gate.RUnlock()
+				// Writers that get in each other's way are rolled back, which is fine.
+				if err != nil && !strings.Contains(err.Error(), "deadlock") && !strings.Contains(err.Error(), "foreign key") {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+
+	type moment struct {
+		at   time.Time
+		real *history.State
+	}
+	var seen []moment
+	for i := range moments {
+		time.Sleep(time.Duration(20+rand.IntN(60)) * time.Millisecond)
+		if i%20 == 19 { // history that was written by different runs must fit together
+			l.stop()
+			l.start()
+		}
+		gate.Lock()
+		m := moment{real: l.copyReal()}
+		if err := l.db.QueryRow(l.ctx, `SELECT clock_timestamp()`).Scan(&m.at); err != nil {
+			t.Fatal(err)
+		}
+		gate.Unlock()
+		seen = append(seen, m)
+	}
+	stop()
+	wg.Wait()
+	l.catchUp()
+	final := l.copyReal()
+	written := l.store.Last()
+
+	// In a jumble, as somebody dragging a slider would.
+	var replayed, rows int
+	for _, i := range rand.Perm(len(seen)) {
+		m := seen[i]
+		seq := l.store.SeqAt(m.at)
+		past, err := l.store.StateAt(seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range m.real.Tables {
+			got := past.Tables[name]
+			rows += len(want.Rows)
+			if !reflect.DeepEqual(got.Rows, want.Rows) {
+				t.Errorf("moment %d, record %d: %s differs, %d rows rebuilt and %d in the real table", i, seq, name, len(got.Rows), len(want.Rows))
+			}
+		}
+		if _, err := os.Stat(fmt.Sprintf("%s/%012d.snap", l.dir, seq)); err != nil {
+			replayed++
+		}
+	}
+
+	// And none of that looking back has changed anything.
+	if now := l.copyReal(); !reflect.DeepEqual(now.Tables, final.Tables) {
+		t.Error("the live tables have changed")
+	}
+	if l.store.Last() != written {
+		t.Error("looking back was written down as history")
+	}
+	l.compare()
+	disk := l.store.Stats()
+	if disk.Snapshots < 5 || replayed < moments/2 {
+		t.Errorf("too easy: %d snapshots, and only %d moments needed changes on top of one", disk.Snapshots, replayed)
+	}
+	t.Logf("%d moments (%d rows) were the same in %d records with %d snapshots", len(seen), rows, disk.Records, disk.Snapshots)
 }
 
 func TestNewColumnStopsTheTable(t *testing.T) {

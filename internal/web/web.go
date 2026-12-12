@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"undo-town/internal/describe"
@@ -31,10 +33,14 @@ type Server struct {
 	log   *slog.Logger
 	url   string // the live database, for undo and for disasters
 	undo  *undo.Undoer
+
+	rewinding  sync.Mutex // one at a time, because each builds a copy of every table
+	rewinds    atomic.Int64
+	lastRewind atomic.Int64 // how long it took, in nanoseconds
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store, rec, log, databaseURL, undo.New(databaseURL, store)}
+	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -49,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 		fmt.Fprint(w, town.Map)
 	})
 	page.HandleFunc("GET /api/state", s.state)
+	page.HandleFunc("GET /api/timeline", s.timeline)
 	page.HandleFunc("GET /api/history", s.history)
 	page.HandleFunc("GET /api/events", s.events)
 	page.HandleFunc("GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) })
@@ -190,21 +197,24 @@ func namedRow(t *history.Table, row history.Row) map[string]*string {
 // buildingName finds a building's present name. If it's gone, the caller makes do
 // with its number.
 func (s *Server) buildingName(id string) (name string) {
-	s.store.View(func(st *history.State) {
-		t := st.Tables["buildings"]
-		if t == nil || len(t.Key) != 1 {
-			return
-		}
-		probe := make(history.Row, len(t.Columns))
-		probe[t.Key[0]] = history.Text(id)
-		row := t.Rows[t.KeyOf(probe)]
-		for i, c := range t.Columns {
-			if c.Name == "name" && row != nil {
-				name = row[i].Text
-			}
-		}
-	})
+	s.store.View(func(st *history.State) { name = nameIn(st, id) })
 	return name
+}
+
+func nameIn(st *history.State, id string) string {
+	t := st.Tables["buildings"]
+	if t == nil || len(t.Key) != 1 {
+		return ""
+	}
+	probe := make(history.Row, len(t.Columns))
+	probe[t.Key[0]] = history.Text(id)
+	row := t.Rows[t.KeyOf(probe)]
+	for i, c := range t.Columns {
+		if c.Name == "name" && row != nil {
+			return row[i].Text
+		}
+	}
+	return ""
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -214,27 +224,137 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // --- Requests ---
 
-// state sends every table as it is at the newest record.
-func (s *Server) state(w http.ResponseWriter, _ *http.Request) {
-	type table struct {
-		Stopped string               `json:"stopped,omitempty"`
-		Rows    []map[string]*string `json:"rows"`
-	}
-	out := struct {
-		Seq    uint64           `json:"seq"`
-		Time   int64            `json:"time"`
-		Tables map[string]table `json:"tables"`
-	}{Tables: map[string]table{}}
-	s.store.View(func(st *history.State) {
-		out.Seq, out.Time = st.Seq, st.Time.UnixMilli()
-		for name, t := range st.Tables {
-			jt := table{Stopped: t.Stopped, Rows: make([]map[string]*string, 0, len(t.Rows))}
-			for _, row := range t.Rows {
-				jt.Rows = append(jt.Rows, namedRow(&t.Table, row))
-			}
-			out.Tables[name] = jt
+type jsonTable struct {
+	Stopped string               `json:"stopped,omitempty"`
+	Rows    []map[string]*string `json:"rows"`
+}
+
+type jsonState struct {
+	Seq    uint64               `json:"seq"`
+	Time   int64                `json:"time"`
+	Newest bool                 `json:"newest"`         // nothing has happened since
+	Last   *jsonRecord          `json:"last,omitempty"` // the last thing that had happened, when looking back
+	Tables map[string]jsonTable `json:"tables"`
+}
+
+func describeState(st *history.State) jsonState {
+	out := jsonState{Seq: st.Seq, Time: st.Time.UnixMilli(), Tables: map[string]jsonTable{}}
+	for name, t := range st.Tables {
+		jt := jsonTable{Stopped: t.Stopped, Rows: make([]map[string]*string, 0, len(t.Rows))}
+		for _, row := range t.Rows {
+			jt.Rows = append(jt.Rows, namedRow(&t.Table, row))
 		}
-	})
+		out.Tables[name] = jt
+	}
+	return out
+}
+
+// state sends every table as it is at the newest record. Two ways of asking give a
+// past moment instead:
+//
+//	/api/state?at=1767225600000    as it was at that time, in milliseconds
+//	/api/state?seq=120&step=-1     as it was one change before record 120
+//
+// The past comes from the history files alone. This never goes near the database.
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if !q.Has("at") && !q.Has("seq") {
+		var out jsonState
+		s.store.View(func(st *history.State) { out = describeState(st) })
+		out.Newest = true
+		writeJSON(w, out)
+		return
+	}
+	var seq uint64
+	var err error
+	if q.Has("at") {
+		var ms int64
+		ms, err = strconv.ParseInt(q.Get("at"), 10, 64)
+		// The whole of that millisecond, because the page knows no finer times.
+		seq = s.store.Step(s.store.SeqAt(time.UnixMilli(ms+1).Add(-time.Microsecond)), 0)
+	} else {
+		by := 0
+		if q.Has("step") {
+			by, err = strconv.Atoi(q.Get("step"))
+		}
+		if err == nil {
+			seq, err = strconv.ParseUint(q.Get("seq"), 10, 64)
+		}
+		seq = s.store.Step(seq, by)
+	}
+	if err != nil {
+		http.Error(w, "Which moment would you like to see?", http.StatusBadRequest)
+		return
+	}
+
+	s.rewinding.Lock()
+	defer s.rewinding.Unlock()
+	if r.Context().Err() != nil {
+		return // the slider has moved on
+	}
+	begun := time.Now()
+	st, err := s.store.StateAt(seq)
+	took := time.Since(begun)
+	var last *history.Record
+	if err == nil {
+		last, err = s.store.Read(seq)
+	}
+	if err != nil {
+		s.log.Error("rewinding", "record", seq, "reason", err)
+		http.Error(w, "That moment couldn't be read from the history.", http.StatusInternalServerError)
+		return
+	}
+	s.rewinds.Add(1)
+	s.lastRewind.Store(int64(took))
+	out := describeState(st)
+	out.Newest = seq == s.store.Step(s.store.Last(), 0)
+	look := s.lookup(seq)
+	look.Building = func(id string) string { return nameIn(st, id) } // as it was called then
+	out.Last = &jsonRecord{Seq: seq, Kind: last.Kind.String(), Time: last.Time.UnixMilli(), Text: describe.Text(last, look)}
+	writeJSON(w, out)
+}
+
+type jsonTimeline struct {
+	From   int64              `json:"from"` // all times are in milliseconds
+	To     int64              `json:"to"`
+	Step   int64              `json:"step"`
+	Bars   [][2]int64         `json:"bars"` // when, and how many rows everyday life changed
+	Marks  []jsonTimelineMark `json:"marks"`
+	Pauses [][2]int64         `json:"pauses"`
+}
+
+type jsonTimelineMark struct {
+	Seq  uint64 `json:"seq"`
+	Time int64  `json:"time"`
+	Rows int    `json:"rows"`
+	Kind string `json:"kind"`
+}
+
+// timeline sums up the history for the slider: /api/timeline?span=600&keep=1767225600000
+// covers the last 600 seconds, or more if the moment in keep is longer ago. Without
+// a span it covers everything.
+func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
+	const bars = 300
+	now := time.Now()
+	from := time.Time{}
+	if span, _ := strconv.Atoi(r.FormValue("span")); span > 0 {
+		from = now.Add(-time.Duration(min(span, 1e9)) * time.Second)
+		if keep, err := strconv.ParseInt(r.FormValue("keep"), 10, 64); err == nil && keep < from.UnixMilli() {
+			from = time.UnixMilli(keep)
+		}
+	}
+	tl := s.store.Timeline(from, now, bars)
+	out := jsonTimeline{From: tl.From.UnixMilli(), To: tl.To.UnixMilli(), Step: tl.Step.Milliseconds(), Bars: [][2]int64{}, Marks: []jsonTimelineMark{}, Pauses: [][2]int64{}}
+	for _, b := range tl.Bars {
+		out.Bars = append(out.Bars, [2]int64{b.Start.UnixMilli(), int64(b.Rows)})
+	}
+	for _, m := range tl.Marks {
+		kind := map[history.MarkKind]string{history.ByHand: "hand", history.Undoing: "undo", history.Trouble: "trouble"}[m.Kind]
+		out.Marks = append(out.Marks, jsonTimelineMark{m.Seq, m.Time.UnixMilli(), m.Rows, kind})
+	}
+	for _, p := range tl.Pauses {
+		out.Pauses = append(out.Pauses, [2]int64{p.From.UnixMilli(), p.To.UnixMilli()})
+	}
 	writeJSON(w, out)
 }
 
@@ -265,6 +385,7 @@ type jsonStats struct {
 	Records   uint64            `json:"records"`
 	PerSecond float64           `json:"perSecond"`
 	DelayMs   float64           `json:"delayMs"`
+	RewindMs  float64           `json:"rewindMs"` // the newest one, or 0 if there was none
 	LogBytes  int64             `json:"logBytes"`
 	SnapBytes int64             `json:"snapBytes"`
 	Segments  int               `json:"segments"`
@@ -278,7 +399,7 @@ func (s *Server) stats() jsonStats {
 	status, disk := s.rec.Status(), s.store.Stats()
 	counts, rate := s.rec.Meter().Read(time.Now())
 	out := jsonStats{State: status.State, Detail: status.Detail, Records: disk.Records, PerSecond: rate,
-		DelayMs: float64(counts.Delay.Microseconds()) / 1000, LogBytes: disk.LogBytes, SnapBytes: disk.SnapBytes,
+		DelayMs: float64(counts.Delay.Microseconds()) / 1000, RewindMs: float64(s.lastRewind.Load()) / 1e6, LogBytes: disk.LogBytes, SnapBytes: disk.SnapBytes,
 		Segments: disk.Segments, Snapshots: disk.Snapshots, Stopped: map[string]string{}}
 	s.store.View(func(st *history.State) {
 		for name, t := range st.Tables {

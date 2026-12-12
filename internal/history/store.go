@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Options for opening a Store. The zero value is fine.
@@ -22,6 +21,9 @@ type Options struct {
 	// also held back until there have been as many changes as there are rows, so
 	// that big tables don't spend all their time being copied.
 	SnapshotEvery int
+	// Everyday is the label of transactions that are ordinary life. Timeline marks
+	// everything else as somebody's doing.
+	Everyday string
 	// ReadOnly opens a store that another process may be writing to.
 	ReadOnly bool
 }
@@ -29,11 +31,12 @@ type Options struct {
 // entry is what the store remembers about a record without reading it again.
 type entry struct {
 	off  int64
-	time int64 // microseconds
+	time int64 // commit time in microseconds, or that of an earlier record if it is later
 	size uint32
 	seg  uint32
 	rows uint32 // rows touched, counting every row a truncate removed
 	kind Kind
+	mark MarkKind
 }
 
 type segment struct {
@@ -244,14 +247,23 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err er
 		if rec.Kind == Start {
 			starts = append(starts, rec)
 		}
-		s.index = append(s.index, entryFor(rec, seg.size, len(payload), len(s.segs)-1))
+		s.index = append(s.index, s.entryFor(rec, seg.size, len(payload), len(s.segs)-1))
 		s.noteUndo(rec)
 		seg.size += int64(frameHeader + len(payload))
 	}
 }
 
-func entryFor(r *Record, off int64, size, seg int) entry {
-	return entry{off: off, time: r.Time.UnixMicro(), size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind}
+// entryFor makes the index entry for the record that comes next.
+//
+// Transactions that commit at nearly the same moment can be in the log in another
+// order than their times say. The order of the log is the true one, so a time is
+// never allowed to go back. That keeps the index sorted by time as well.
+func (s *Store) entryFor(r *Record, off int64, size, seg int) entry {
+	at := r.Time.UnixMicro()
+	if n := len(s.index); n > 0 {
+		at = max(at, s.index[n-1].time)
+	}
+	return entry{off: off, time: at, size: uint32(size), seg: uint32(seg), rows: uint32(r.Rows()), kind: r.Kind, mark: s.markFor(r)}
 }
 
 func (s *Store) noteUndo(r *Record) {
@@ -406,7 +418,7 @@ func (s *Store) commit(replace func()) error {
 
 	s.mu.Lock()
 	for i, r := range s.pending {
-		s.index = append(s.index, entryFor(r, seg.size, int(s.sizes[i]), len(s.segs)-1))
+		s.index = append(s.index, s.entryFor(r, seg.size, int(s.sizes[i]), len(s.segs)-1))
 		s.noteUndo(r)
 		seg.size += frameHeader + int64(s.sizes[i])
 		if replace == nil {
@@ -633,14 +645,4 @@ func (s *Store) StateAt(seq uint64) (*State, error) {
 		return st, err
 	}
 	return nil, fmt.Errorf("no usable snapshot before record %d %s", seq, strings.Join(problems, "; "))
-}
-
-// TimeRange returns the times of the first and last record.
-func (s *Store) TimeRange() (first, last time.Time) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.index) == 0 {
-		return
-	}
-	return time.UnixMicro(s.index[0].time).UTC(), time.UnixMicro(s.index[len(s.index)-1].time).UTC()
 }

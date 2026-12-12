@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +15,12 @@ import (
 
 	"undo-town/internal/history"
 	"undo-town/internal/recorder"
+	"undo-town/internal/town"
 )
 
 func setup(t *testing.T) (*history.Store, *httptest.Server) {
 	t.Helper()
-	store, err := history.Open(t.TempDir(), history.Options{})
+	store, err := history.Open(t.TempDir(), history.Options{Everyday: town.Signature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,5 +252,134 @@ func TestChangesWithoutADifferenceAreMarked(t *testing.T) {
 		if r.Same != want.Same || r.Text != want.Text || r.Total != 2 {
 			t.Errorf("got %v %q, %d rows; want %v %q", r.Same, r.Text, r.Total, want.Same, want.Text)
 		}
+	}
+}
+
+// The server in these tests has no database at all: its address leads nowhere. So
+// whatever works here can't be touching the live town.
+func TestRewind(t *testing.T) {
+	store, srv := setup(t)
+	write := func(sec int, label string, cs ...history.Change) {
+		t.Helper()
+		store.Append(&history.Record{Kind: history.Txn, LSN: store.Last() + 1, Time: time.Unix(int64(sec), 0), Label: label, Changes: cs})
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree := func(id, kind string) history.Row { return history.Row{history.Text(id), history.Text(kind)} }
+	write(10, "townsfolk", history.Change{Table: "trees", Op: history.Insert, New: tree("1", "oak")})                          // 2
+	write(20, "townsfolk", history.Change{Table: "trees", Op: history.Update, Old: tree("1", "oak"), New: tree("1", "birch")}) // 3
+	write(30, "", history.Change{Table: "trees", Op: history.Truncate})                                                        // 4
+
+	type answer struct {
+		Seq    uint64
+		Time   int64
+		Newest bool
+		Last   jsonRecord
+		Tables map[string]struct{ Rows []map[string]string }
+	}
+	get := func(query string) (a answer) {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/api/state" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(&a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	for _, c := range []struct {
+		query, kind string
+		seq         uint64
+		time        int64
+		newest      bool
+	}{
+		{"?at=10000", "oak", 2, 10000, false},
+		{"?at=19999", "oak", 2, 10000, false},
+		{"?at=29000", "birch", 3, 20000, false},
+		{"?at=1", "", 1, 1000, false}, // before it all began
+		{"?at=99000", "", 4, 30000, true},
+		{"?seq=4&step=-1", "birch", 3, 20000, false},
+		{"?seq=3&step=-1", "oak", 2, 10000, false},
+		{"?seq=1&step=-1", "", 1, 1000, false},
+		{"?seq=2&step=1", "birch", 3, 20000, false},
+		{"?seq=3&step=1", "", 4, 30000, true},
+		{"", "", 4, 30000, true},
+	} {
+		a := get(c.query)
+		rows, kind := a.Tables["trees"].Rows, ""
+		if len(rows) == 1 {
+			kind = rows[0]["kind"]
+		}
+		if a.Seq != c.seq || a.Time != c.time || a.Newest != c.newest || kind != c.kind {
+			t.Errorf("%q: record %d at %d, newest %v, %v", c.query, a.Seq, a.Time, a.Newest, rows)
+		}
+	}
+	if a := get("?at=30000"); a.Last.Seq != 4 || a.Last.Text != "Emptied out 1 tree" {
+		t.Errorf("last: %+v", a.Last)
+	}
+	for _, query := range []string{"?at=soon", "?seq=-4", "?seq=1&step=x"} {
+		res, err := http.Get(srv.URL + "/api/state" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %s", query, res.Status)
+		}
+	}
+	if store.Last() != 4 {
+		t.Error("looking back was written down as history")
+	}
+	res, err := http.Get(srv.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	text, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(text), "undo_town_rewinds_total 11\n") {
+		t.Errorf("rewinds aren't counted:\n%s", text)
+	}
+}
+
+func TestTimelineRequest(t *testing.T) {
+	store, srv := setup(t)
+	now := time.Now()
+	for i, label := range []string{"townsfolk", "", history.UndoLabel(3, false, "")} {
+		store.Append(&history.Record{Kind: history.Txn, LSN: store.Last() + 1, Time: now.Add(time.Duration(i-3) * time.Second), Label: label, Changes: []history.Change{
+			{Table: "trees", Op: history.Insert, New: history.Row{history.Text(fmt.Sprint(i)), history.Text("oak")}}}})
+		if err := store.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(query string) (a jsonTimeline) {
+		t.Helper()
+		res, err := http.Get(srv.URL + "/api/timeline" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(&a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := get("?span=60")
+	if d := a.To - a.From; d != 60_000 || a.Step != 1000 || len(a.Bars) != 1 || a.Bars[0][1] != 1 {
+		t.Errorf("%+v", a)
+	}
+	if len(a.Marks) != 2 || a.Marks[0].Kind != "hand" || a.Marks[0].Seq != 3 || a.Marks[1].Kind != "undo" {
+		t.Errorf("marks %+v", a.Marks)
+	}
+	// Everything, from 1970 on. Nearly all of that is one long pause.
+	if a = get(""); a.From != 1000 || a.Step != 1000 || len(a.Pauses) != 1 {
+		t.Errorf("%+v", a)
+	}
+	// The moment in view stays on the timeline, also after it has slid out of the span.
+	want := now.Add(-5 * time.Minute).UnixMilli()
+	if a = get(fmt.Sprint("?span=60&keep=", want)); a.From != want {
+		t.Errorf("from %d, want %d", a.From, want)
 	}
 }
