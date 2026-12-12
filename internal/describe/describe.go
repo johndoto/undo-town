@@ -102,6 +102,15 @@ func isMoveIn(r *history.Record) bool {
 
 // tally groups the counts by what was done: "Deleted 39 buildings and 10 shops, changed 64 people".
 func tally(counts []Count) string {
+	var some []Count // emptying an already empty table isn't worth a mention
+	for _, c := range counts {
+		if c.N > 0 {
+			some = append(some, c)
+		}
+	}
+	if len(some) > 0 {
+		counts = some
+	}
 	verbs := []struct{ op, word string }{{"truncate", "emptied out"}, {"delete", "deleted"}, {"insert", "added"}, {"update", "changed"}}
 	var parts []string
 	for _, v := range verbs {

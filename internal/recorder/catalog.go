@@ -3,7 +3,6 @@ package recorder
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -23,29 +22,35 @@ var plainText = map[string]string{
 	"client_encoding":    "UTF8",
 }
 
-// findTables reads the shape of every ordinary table in the public schema.
-// A table without a primary key is skipped, because its rows can't be told apart.
-func findTables(ctx context.Context, conn *pgx.Conn, log *slog.Logger) ([]history.Table, error) {
+// findTables reads the shape of every ordinary table in the public schema. It also
+// returns the tables that can't be recorded, each with the reason:
+//
+//   - Without a primary key, rows can't be told apart.
+//   - With a generated column, Postgres 18 refuses every update and delete on the
+//     table as long as it is published with its old values. Recording a table must
+//     never break it, so it is left alone.
+func findTables(ctx context.Context, conn *pgx.Conn) (tables []history.Table, skipped []string, err error) {
 	rows, err := conn.Query(ctx, `
 		SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.atttypid, a.atttypmod,
-		       a.attnum = ANY (coalesce(i.indkey::int2[], '{}')) AS in_key
+		       a.attnum = ANY (coalesce(i.indkey::int2[], '{}')) AS in_key, a.attgenerated <> '' AS generated
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 		LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
 		WHERE c.relkind = 'r' AND c.relpersistence = 'p'
 		ORDER BY c.relname, a.attnum`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var all []history.Table
+	generated := map[string]bool{}
 	for rows.Next() {
 		var table string
 		var col history.Column
-		var inKey bool
-		if err := rows.Scan(&table, &col.Name, &col.Type, &col.OID, &col.Mod, &inKey); err != nil {
-			return nil, err
+		var inKey, isGenerated bool
+		if err := rows.Scan(&table, &col.Name, &col.Type, &col.OID, &col.Mod, &inKey, &isGenerated); err != nil {
+			return nil, nil, err
 		}
 		if len(all) == 0 || all[len(all)-1].Name != table {
 			all = append(all, history.Table{Name: table})
@@ -55,16 +60,19 @@ func findTables(ctx context.Context, conn *pgx.Conn, log *slog.Logger) ([]histor
 			t.Key = append(t.Key, len(t.Columns))
 		}
 		t.Columns = append(t.Columns, col)
+		generated[table] = generated[table] || isGenerated
 	}
-	var out []history.Table
 	for _, t := range all {
-		if len(t.Key) == 0 {
-			log.Warn("not recording a table without a primary key", "table", t.Name)
-			continue
+		switch {
+		case len(t.Key) == 0:
+			skipped = append(skipped, t.Name+" (it has no primary key)")
+		case generated[t.Name]:
+			skipped = append(skipped, t.Name+" (it has a generated column)")
+		default:
+			tables = append(tables, t)
 		}
-		out = append(out, t)
 	}
-	return out, rows.Err()
+	return tables, skipped, rows.Err()
 }
 
 // prepare asks Postgres to publish changes to the given tables, with old values.

@@ -1,0 +1,41 @@
+# Tests against a real Postgres, separate from the town itself:
+#
+#   docker compose -f compose.test.yaml run --rm test
+#   docker compose -f compose.test.yaml down -v
+name: undo-town-test
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    command: ["postgres", "-c", "wal_level=logical", "-c", "shared_buffers=64MB"]
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+
+  test:
+    image: golang:1.26.12-alpine
+    working_dir: /src
+    command: ["go", "test", "-tags", "integration", "-count=1", "-v", "./internal/recorder"]
+    environment:
+      DATABASE_URL: postgres://test:test@db:5432/test
+      CGO_ENABLED: "0"
+    volumes:
+      - .:/src:ro
+      - gocache:/root/.cache
+      - gomod:/go
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 1g
+
+volumes:
+  gocache:
+  gomod:

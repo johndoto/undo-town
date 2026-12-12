@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -190,7 +191,7 @@ func (r *Recorder) whyStartOver(ctx context.Context, sql *pgx.Conn, systemID str
 
 // startOver makes a new slot and a full copy of the tables that fits it.
 func (r *Recorder) startOver(ctx context.Context, sql, repl *pgx.Conn, systemID, why string, gap bool) error {
-	tables, err := findTables(ctx, sql, r.log)
+	tables, skipped, err := findTables(ctx, sql)
 	if err != nil {
 		return err
 	}
@@ -199,6 +200,10 @@ func (r *Recorder) startOver(ctx context.Context, sql, repl *pgx.Conn, systemID,
 	}
 	if gap {
 		r.log.Error("THERE IS A GAP IN THE HISTORY: changes before now may be missing", "reason", why)
+	}
+	if len(skipped) > 0 {
+		why += ". Not recording " + strings.Join(skipped, ", ")
+		r.log.Warn("some tables can't be recorded", "tables", skipped)
 	}
 	if err := prepare(ctx, sql, tables); err != nil {
 		return err

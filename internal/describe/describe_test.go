@@ -60,7 +60,7 @@ func TestText(t *testing.T) {
 		"Changed 2 buildings":                                     {upd("buildings", house("1", "red"), house("1", "pink")), upd("buildings", house("2", "blue"), house("2", "red"))},
 		"Deleted 2 buildings and 1 shop, changed 1 person":        {del("buildings", "1"), upd("people", ada("1", "sad"), ada("-", "sad")), del("buildings", "2"), del("shops", "1")},
 		"Built a new house at 3 Fern Road, and Ada Moss moved in": {ins("buildings", "1", "3 Fern Road", "house", "red", "1"), ins("people", "9", "Ada Moss", "1", "proud")},
-		"Emptied out 39 buildings and 1 person":                   {{Table: "buildings", Op: history.Truncate, Removed: 39}, {Table: "people", Op: history.Truncate, Removed: 1}},
+		"Emptied out 39 buildings and 1 person":                   {{Table: "buildings", Op: history.Truncate, Removed: 39}, {Table: "people", Op: history.Truncate, Removed: 1}, {Table: "shops", Op: history.Truncate}},
 		"Emptied out 0 rows in stars":                             {{Table: "stars", Op: history.Truncate}},
 		"Ada Moss lost their home":                                {upd("people", ada("1", "happy"), ada("-", "happy"))},
 		"Ada Moss found a home at 3 Fern Road":                    {upd("people", ada("-", "sad"), ada("1", "happy"))},
