@@ -1,0 +1,74 @@
+# docker compose up, then open http://127.0.0.1:8090
+name: undo-town
+
+services:
+  # An ordinary Postgres. The only special setting is wal_level=logical, which
+  # makes its log detailed enough to read changes from.
+  db:
+    image: postgres:18.7-alpine
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      # If the recorder is away, Postgres keeps its log for it, but never more
+      # than this. Beyond it the recorder starts afresh and reports a gap.
+      - -c
+      - max_slot_wal_keep_size=512MB
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - shared_buffers=64MB
+    environment: &db-login
+      POSTGRES_USER: town
+      POSTGRES_PASSWORD: town # only reachable from inside this Compose network
+      POSTGRES_DB: town
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "town"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 768m
+    restart: unless-stopped
+
+  # Reads the change feed, keeps the history files, serves the page.
+  recorder:
+    build: .
+    image: undo-town
+    command: ["record"]
+    environment:
+      DATABASE_URL: postgres://town:town@db:5432/town
+    volumes:
+      - history:/history
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "undo-town", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 384m
+    restart: unless-stopped
+
+  # The townsfolk. They only speak SQL and don't know they are being recorded.
+  townsfolk:
+    image: undo-town
+    command: ["simulate"]
+    environment:
+      DATABASE_URL: postgres://town:town@db:5432/town
+      TOWN_RATE: ${TOWN_RATE:-1} # transactions per second
+    depends_on:
+      db:
+        condition: service_healthy
+      recorder: # only so that the image is built once
+        condition: service_started
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  db:
+  history:

@@ -330,6 +330,9 @@ func TestBeginningAgainAfterAGap(t *testing.T) {
 	if old, err := s.StateAt(2); err != nil || rows(old)["1:1"] == nil {
 		t.Fatalf("the time before the gap is gone: %v", err)
 	}
+	if g := s.LastGap(); g == nil || g.Seq != 3 || g.Note != "lost touch" {
+		t.Fatalf("gap %+v", g)
+	}
 	if len(s.Tables(2)["houses"].Columns) != 3 || len(s.Tables(3)["houses"].Columns) != 4 {
 		t.Fatal("wrong table shape for the moment")
 	}

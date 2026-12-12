@@ -72,7 +72,7 @@ type Store struct {
 
 // shape is the set of tables in force from one Start record until the next.
 type shape struct {
-	from   uint64
+	start  *Record
 	tables map[string]*Table
 }
 
@@ -105,7 +105,7 @@ func (s *Store) load() error {
 	if err != nil {
 		return err
 	}
-	var starts []uint64
+	var starts []*Record
 	for i, first := range firsts {
 		if want := uint64(len(s.index)) + 1; first != want {
 			return fmt.Errorf("history file %s should start at record %d: a file is missing", segmentName(first), want)
@@ -148,12 +148,12 @@ func (s *Store) load() error {
 		}
 	}
 
-	for _, n := range starts {
-		st, err := readSnapshot(s.dir, n)
+	for _, r := range starts {
+		st, err := readSnapshot(s.dir, r.Seq)
 		if err != nil {
 			return fmt.Errorf("the snapshot that recording started from is unreadable: %w", err)
 		}
-		s.shapes = append(s.shapes, newShape(st))
+		s.shapes = append(s.shapes, newShape(r, st))
 	}
 	if last == 0 {
 		return nil
@@ -170,8 +170,8 @@ func (s *Store) load() error {
 }
 
 // loadSegment checks one file and adds its records to the index. It returns the
-// numbers of the Start records in it.
-func (s *Store) loadSegment(first uint64, newest bool) (starts []uint64, err error) {
+// Start records in it.
+func (s *Store) loadSegment(first uint64, newest bool) (starts []*Record, err error) {
 	name := segmentName(first)
 	flag := os.O_RDWR
 	if s.opts.ReadOnly {
@@ -192,6 +192,9 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []uint64, err err
 	r := bufio.NewReaderSize(f, 1<<20)
 	magic := make([]byte, headerSize)
 	if _, err := io.ReadFull(r, magic); err != nil || string(magic) != segmentMagic {
+		if newest && s.opts.ReadOnly && fi.Size() < headerSize {
+			return nil, nil // the writer is just starting this file
+		}
 		if newest && fi.Size() <= headerSize && !s.opts.ReadOnly {
 			// The machine died while starting this file. Nothing was in it yet.
 			f.Close()
@@ -231,7 +234,7 @@ func (s *Store) loadSegment(first uint64, newest bool) (starts []uint64, err err
 			return nil, fmt.Errorf("history file %s holds record %d where %d should be", name, rec.Seq, want)
 		}
 		if rec.Kind == Start {
-			starts = append(starts, rec.Seq)
+			starts = append(starts, rec)
 		}
 		s.index = append(s.index, entryFor(rec, seg.size, len(payload), len(s.segs)-1))
 		seg.size += int64(frameHeader + len(payload))
@@ -242,8 +245,8 @@ func entryFor(r *Record, off int64, size, seg int) entry {
 	return entry{off: off, time: r.Time.UnixMicro(), size: uint32(size), seg: uint32(seg), changes: uint32(len(r.Changes)), kind: r.Kind}
 }
 
-func newShape(st *State) shape {
-	sh := shape{from: st.Seq, tables: map[string]*Table{}}
+func newShape(start *Record, st *State) shape {
+	sh := shape{start: start, tables: map[string]*Table{}}
 	for name, t := range st.Tables {
 		sh.tables[name] = &t.Table
 	}
@@ -275,13 +278,14 @@ func (s *Store) Begin(st *State, note string, gap bool) error {
 	if err != nil {
 		return err
 	}
-	if err := s.append(&Record{Kind: Start, LSN: st.LSN, Time: st.Time, Note: note, Gap: gap}); err != nil {
+	rec := &Record{Kind: Start, LSN: st.LSN, Time: st.Time, Note: note, Gap: gap}
+	if err := s.append(rec); err != nil {
 		return err
 	}
 	return s.commit(func() {
 		s.snapshots = append(s.snapshots, st.Seq)
 		s.snapBytes += size
-		s.shapes = append(s.shapes, newShape(st))
+		s.shapes = append(s.shapes, newShape(rec, st))
 		s.state = st
 		s.sinceSnap = 0
 	})
@@ -454,11 +458,23 @@ func (s *Store) Stats() Stats {
 func (s *Store) Tables(seq uint64) map[string]*Table {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	i := sort.Search(len(s.shapes), func(i int) bool { return s.shapes[i].from > seq })
+	i := sort.Search(len(s.shapes), func(i int) bool { return s.shapes[i].start.Seq > seq })
 	if i == 0 {
 		return nil
 	}
 	return s.shapes[i-1].tables
+}
+
+// LastGap returns the newest Start record that followed a gap, or nil.
+func (s *Store) LastGap() *Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := len(s.shapes) - 1; i >= 0; i-- {
+		if s.shapes[i].start.Gap {
+			return s.shapes[i].start
+		}
+	}
+	return nil
 }
 
 // Range calls f for each record from first to last, in order.
