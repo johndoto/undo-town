@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-13 15:16 UTC",
+  "when": "2026-12-13 15:48 UTC",
   "machine": {
     "name": "Docker on a Windows desktop PC",
     "cpus": 32,
@@ -12,98 +12,98 @@
     {
       "name": "steady, 100 transactions a second",
       "asked_per_second": 100,
-      "seconds": 20.0063351,
+      "seconds": 20.0051195,
       "txns": 2008,
       "changes": 10218,
-      "txns_per_second": 100.36820786831666,
-      "changes_per_second": 510.73822111477074,
+      "txns_per_second": 100.37430668684584,
+      "changes_per_second": 510.76925583973645,
       "delay": {
         "N": 2008,
-        "Mean": 5882483,
-        "P50": 2517600,
-        "P99": 75843900,
-        "Max": 128375200
+        "Mean": 6000412,
+        "P50": 2917300,
+        "P99": 99167700,
+        "Max": 179683700
       },
       "commit": {
         "N": 2008,
-        "Mean": 2175101,
-        "P50": 540500,
-        "P99": 49952900,
-        "Max": 117341200
+        "Mean": 2148475,
+        "P50": 694300,
+        "P99": 49058600,
+        "Max": 67297100
       }
     },
     {
       "name": "steady, 1000 transactions a second",
       "asked_per_second": 1000,
-      "seconds": 20.0130938,
-      "txns": 19965,
-      "changes": 101294,
-      "txns_per_second": 997.5968832964746,
-      "changes_per_second": 5061.386360963341,
+      "seconds": 20.0188311,
+      "txns": 19977,
+      "changes": 101304,
+      "txns_per_second": 997.9104124615948,
+      "changes_per_second": 5060.435321820563,
       "delay": {
-        "N": 19965,
-        "Mean": 4961049,
-        "P50": 2733200,
-        "P99": 64592200,
-        "Max": 196361500
+        "N": 19977,
+        "Mean": 4313216,
+        "P50": 2644600,
+        "P99": 42373600,
+        "Max": 155202700
       },
       "commit": {
-        "N": 19965,
-        "Mean": 1067801,
-        "P50": 582200,
-        "P99": 10105600,
-        "Max": 151641500
+        "N": 19977,
+        "Mean": 936360,
+        "P50": 579100,
+        "P99": 7131600,
+        "Max": 81012800
       }
     },
     {
       "name": "as fast as the writers can",
       "asked_per_second": 0,
-      "seconds": 30.7128153,
-      "txns": 173463,
-      "changes": 889248,
-      "txns_per_second": 5647.902945582458,
-      "changes_per_second": 28953.64659064648,
+      "seconds": 29.0621878,
+      "txns": 173495,
+      "changes": 889052,
+      "txns_per_second": 5969.784559715769,
+      "changes_per_second": 30591.365182768517,
       "delay": {
-        "N": 173463,
-        "Mean": 13397880,
-        "P50": 13051400,
-        "P99": 27133000,
-        "Max": 199325600
+        "N": 173495,
+        "Mean": 13158026,
+        "P50": 13007200,
+        "P99": 25770900,
+        "Max": 103347800
       },
       "commit": {
-        "N": 173463,
-        "Mean": 629560,
-        "P50": 476900,
-        "P99": 2389300,
-        "Max": 102890800
+        "N": 173495,
+        "Mean": 503401,
+        "P50": 452200,
+        "P99": 1068300,
+        "Max": 69177200
       }
     }
   ],
-  "records": 195437,
-  "changes": 1000760,
-  "log_bytes": 57695330,
-  "snapshot_bytes": 22609338,
-  "snapshots": 224,
-  "disk_bytes": 80304668,
-  "disk_bytes_per_million_changes": 80243682.80107118,
-  "log_bytes_per_million_changes": 57651514.84871498,
+  "records": 195481,
+  "changes": 1000574,
+  "log_bytes": 57698681,
+  "snapshot_bytes": 22564660,
+  "snapshots": 225,
+  "disk_bytes": 80263341,
+  "disk_bytes_per_million_changes": 80217296.2719399,
+  "log_bytes_per_million_changes": 57665580.95653095,
   "rewind": {
     "N": 1000,
-    "Mean": 4840253,
-    "P50": 3728100,
-    "P99": 12017500,
-    "Max": 14407500
+    "Mean": 4465088,
+    "P50": 3277300,
+    "P99": 11009800,
+    "Max": 14048100
   },
-  "rewind_bytes": 197725,
+  "rewind_bytes": 196587,
   "row_story": {
     "N": 100,
-    "Mean": 2426569,
-    "P50": 2094100,
-    "P99": 4336800,
-    "Max": 5266600
+    "Mean": 2790426,
+    "P50": 2530400,
+    "P99": 5253200,
+    "Max": 5512900
   },
-  "row_changes": 5772,
-  "open_ns": 382113600,
-  "open_heap": 10639288,
-  "town_rows": 7156
+  "row_changes": 5769,
+  "open_ns": 422763100,
+  "open_heap": 10508360,
+  "town_rows": 6678
 }

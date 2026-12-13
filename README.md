@@ -213,12 +213,12 @@ everything on the way. From the latest run ([measure.md](bench/results/measure.m
 
 | | |
 | --- | ---: |
-| Changes per second, as fast as the writers could go | 28,954 (5,648 transactions/s), and the recorder kept up |
-| Commit-to-capture delay at 100 transactions/s: p50, p99 | 2.5 ms, 76 ms |
-| Commit-to-capture delay at full speed: p50, p99 | 13 ms, 27 ms |
-| Rewind to a random moment, the slowest 1% (p99), whole answer over HTTP | 12 ms |
+| Changes per second, as fast as the writers could go | 30,591 (5,970 transactions/s), and the recorder kept up |
+| Commit-to-capture delay at 100 transactions/s: p50, p99 | 2.9 ms, 99 ms |
+| Commit-to-capture delay at full speed: p50, p99 | 13 ms, 26 ms |
+| Rewind to a random moment, the slowest 1% (p99), whole answer over HTTP | 11 ms |
 | Disk per million changes, segments and snapshots | 77 MB |
-| Opening a history of a million changes, every checksum checked | 382 ms |
+| Opening a history of a million changes, every checksum checked | 423 ms |
 
 Both ran on Docker on a Windows desktop PC, with the writers, the recorder and Postgres on the same machine.
 The figures move by a fair bit from run to run, so take them as an order of size.
