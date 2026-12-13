@@ -4,10 +4,10 @@ A small pixel town that lives in a real Postgres database, with every change to 
 something terrible to it, and one click on **Undo** puts it right. Or drag the slider, and see the whole town as
 it was at any earlier moment.
 
-![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 40 buildings and 10 shops, 67 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
+![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 39 buildings and 11 shops, 66 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
 
-*A real `DELETE FROM buildings;`, then one click on Undo. Whatever changed in the meantime is left alone, and the bar
-says what. This is the page itself, recorded in a headless browser by [`tools/clip.mjs`](tools/clip.mjs)
+*A real `DELETE FROM buildings;`, then one click on Undo. Whatever changed in the meantime is left alone, and if
+anything did, the bar says what. This is the page itself, recorded in a headless browser by [`tools/clip.mjs`](tools/clip.mjs)
 ([sharper MP4](docs/undo.mp4)).*
 
 People move in, shops open and roofs get painted. Each of those is an ordinary SQL transaction. A
@@ -17,7 +17,7 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
-[why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[pause](#how-pausing-works) · [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
 [try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
 [not done, or not checked](#not-done-or-not-checked)
 
@@ -34,7 +34,7 @@ from source.
 
 Press the big red button. It runs `DELETE FROM buildings;`, for real. Then press Undo, or Ctrl+Z.
 
-![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 39 buildings and 12 shops, 66 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
+![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 39 buildings and 13 shops, 70 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
 
 If something else on your computer already uses port 8090, Compose stops with "port is already allocated".
 Change the left-hand `8090` under `ports:` in `compose.yaml` to a free port, and open that one instead.
@@ -83,13 +83,15 @@ Only the townsfolk stop. What you do yourself, with the buttons or in psql, stil
 undo bar and can be undone. That makes a quiet town handy for trying things out: the list shows only your
 own changes. The slider shades each paused stretch.
 
+![The townsfolk paused for 26 seconds: the button at the top says "Resume the townsfolk", a sign over the town says "Paused since 3:59:11 PM. Your own changes still go on record.", the counter shows 0.0 changes a second, and the pointer on the striped end of the slider says "Townsfolk paused, 26 seconds so far".](docs/paused.png)
+
 ### What happened to this
 
 Click anything in town: a house, a person, a tree. The list on the right turns into its story, newest
 first, with the time of each change and the old and new values. Each change has its own **Undo**, which
 takes back only what that change did to this one thing. If the change did more, the entry says so.
 
-![A house's story beside the town: a portrait of 12 Acorn Street, then "got another floor", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
+![A house's story beside the town: a portrait of 12 Acorn Street and who lives there, then "Painted the roof pink", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
 
 Click a time in the story to see the town just after that change. If the thing was different then, a
 **Put it back as it was then** button shows what that would change today. While you look at the past, the
@@ -100,7 +102,7 @@ Both write to the live database, so the undo bar comes up and can take it back a
 come back safely, for example because a new house has been built on its plot since, it stays as it is and
 the bar says why.
 
-Add `?hour=21` to the address to see the town at night. Otherwise a day there lasts six minutes.
+Add `?hour=23` to the address to see the town at night. Otherwise a day there lasts six minutes.
 
 ![The same town at night, with lit windows and street lamps.](docs/night.png)
 
@@ -116,14 +118,17 @@ flowchart LR
   subgraph pg["Postgres 18, wal_level=logical"]
     tables[("town tables<br/>REPLICA IDENTITY FULL")] --> wal["write-ahead log"]
     wal --> slot["replication slot undo_town<br/>pgoutput plugin"]
+    pauses[("townsfolk.pauses<br/>the pause switch, not recorded")]
   end
+  folk -.->|"looks first"| pauses
   slot -->|"committed transactions<br/>with old and new rows"| rec["Recorder (Go)"]
   rec -->|"1 append, fsync"| seg[["segment files<br/>one record per transaction<br/>CRC-32C each"]]
   rec -->|"every ~2,000 changes"| snap[["snapshot files<br/>every table, whole"]]
   rec -.->|"2 confirm the position,<br/>only after the fsync"| slot
   rec -->|"3 server-sent events"| page["The page<br/>canvas, no framework"]
   seg & snap -->|"nearest snapshot<br/>+ replay = any moment"| page
-  page -->|"Undo, put back"| rec
+  page -->|"Undo, put back,<br/>Pause, Resume"| rec
+  rec -.->|"flips"| pauses
   rec -->|"compensating SQL<br/>in one transaction"| tables
 ```
 
@@ -131,6 +136,8 @@ Everything flows one way, round a circle. Changes go from the tables through Pos
 onto disk, and only then to the page. When you press Undo, the recorder writes ordinary SQL to the live tables,
 and that SQL comes back round the circle like any other change. So an undo is on record too, and can be undone.
 Looking at the past never leaves the recorder: it reads its own files and doesn't touch the database.
+The pause switch sits beside the town's tables but outside what is recorded, so pausing and resuming
+leave no trace in the history ([how pausing works](#how-pausing-works)).
 
 ### How a change gets on record
 
@@ -455,6 +462,10 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Not done, or not checked
 
+- **There is no architecture page.** A separate page, linked from the town, was planned: the web page, the recorder
+  and Postgres drawn as blocks in the town's pixel style, with every real change and undo travelling across it as it
+  happens. It wasn't built for lack of time. The diagram under [How the data flows](#how-the-data-flows) shows the
+  same parts, but it doesn't move.
 - **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
   transactions had its recorder at its 384 MB memory limit, restarted by Docker again and again. Fresh towns and
   the million-change measurement stayed far below that. Undoing 200,000 rows took about 19 seconds.
@@ -478,7 +489,8 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/web` | The page, the live stream and `/metrics` for Prometheus |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
-| `tools/shot.mjs` | Takes pictures of the page with a headless browser |
+| `tools/shot.mjs` | Takes a picture of the page with a headless browser |
+| `tools/pictures.mjs` | Takes the pictures in this README on a running town: presses the red button, Undo and Pause for real (`node tools/pictures.mjs docs`) |
 | `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
 | `docs` | The clip and the pictures in this README |
 
