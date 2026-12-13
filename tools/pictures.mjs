@@ -6,13 +6,16 @@
 //   story.png   a house's story, after the red button tore it down and Undo put it back
 //   paused.png  the townsfolk paused, with the sign and the stripes on the slider
 //   night.png   the town at night
+//   architecture.png  the architecture page, with a house demolished, its undo, a
+//                     rewind and the townsfolk's changes all on their way at once
 //
 //   node tools/pictures.mjs docs [--url http://127.0.0.1:8090] [--only story,night]
 //
 // --only takes just the pictures named. rewind and story need the red button to
 // have been pressed and undone before, by this tool or by clip.mjs.
 //
-// Like clip.mjs it really presses the red button, Undo and Pause, so point it at a
+// Like clip.mjs it really presses the red button, Undo and Pause (and for the
+// architecture page "Demolish one house" and its Undo), so point it at a
 // town of your own that has been running for a minute or so. It resumes the
 // townsfolk at the end. Set BROWSER as for shot.mjs. Needs Node 22 or newer.
 import { writeFileSync } from 'node:fs';
@@ -156,6 +159,25 @@ try {
     await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
     await click('#hush');
     await until('the townsfolk to go on', 'document.querySelector("#hush").getAttribute("aria-pressed") === "false"');
+  }
+
+  // The architecture page with something on every road: the townsfolk's changes, a
+  // house demolished, its undo on the way to Postgres, and a look back with the slider.
+  // The requests are the ones the town page sends, sent from inside the page.
+  if (want('architecture')) {
+    await size(1366, 768);
+    await go('/architecture', 6000);
+    const send = (method, path) => page.evaluate(`fetch(${JSON.stringify(path)}, { method: '${method}' }).then(async (r) => { if (!r.ok) throw new Error(await r.text()); return r.json(); })`);
+    await send('POST', '/api/disasters/demolish-one');
+    const [record] = (await send('GET', '/api/history?limit=10')).filter((r) => r.kind === 'change' && !r.townsfolk && !r.undoes && !r.restores);
+    if (!record) throw new Error("the demolished house isn't in the history");
+    await sleep(2300);
+    await send('POST', `/api/undo/${record.seq}`);
+    await sleep(500);
+    await send('GET', `/api/state?seq=${record.seq}&step=-20`);
+    await sleep(650);
+    await shoot('architecture.png');
+    await sleep(6000); // everything gets where it was going
   }
 
   // The town at night.

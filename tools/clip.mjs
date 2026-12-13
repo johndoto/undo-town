@@ -9,17 +9,16 @@
 // It really deletes every building of the town it is pointed at, and then undoes
 // that. Set FFMPEG to the path of ffmpeg if it isn't on the PATH, and BROWSER as for
 // shot.mjs. Needs Node 22 or newer.
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, sleep } from './browser.mjs';
+import { encode, screencast } from './encode.mjs';
 
 const args = process.argv.slice(2);
 const out = args[0];
 const opt = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
 const [width, height] = opt('size', '1280x640').split('x').map(Number);
-const ffmpeg = process.env.FFMPEG || 'ffmpeg';
 if (!out || !out.endsWith('.gif')) {
   console.error('Say where to save the GIF, such as docs/undo.gif.');
   process.exit(2);
@@ -72,14 +71,7 @@ try {
   await page.evaluate(pointer);
 
   // Every frame the browser paints, with its time.
-  const shots = [];
-  page.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
-    const file = join(frames, `f${String(shots.length).padStart(5, '0')}.png`);
-    writeFileSync(file, Buffer.from(data, 'base64'));
-    shots.push({ file, at: metadata.timestamp });
-    page.call('Page.screencastFrameAck', { sessionId }).catch(() => {});
-  });
-  await page.call('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+  const shots = await screencast(page, frames);
 
   const middle = (selector) => page.evaluate(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -116,21 +108,7 @@ try {
   await sleep(4300); // the town builds itself up again
   await page.call('Page.stopScreencast');
   await sleep(200);
-  if (shots.length < 20) throw new Error(`only ${shots.length} frames came`);
-
-  // ffmpeg's concat list gives each frame the time until the next one.
-  const list = shots.map((s, i) => `file '${s.file.replaceAll('\\', '/')}'\nduration ${((shots[i + 1]?.at ?? s.at + 0.5) - s.at).toFixed(4)}`);
-  list.push(`file '${shots.at(-1).file.replaceAll('\\', '/')}'`);
-  writeFileSync(join(frames, 'list.txt'), list.join('\n'));
-  const run = (...a) => {
-    const r = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', join(frames, 'list.txt'), ...a], { stdio: 'inherit', windowsHide: true });
-    if (r.status !== 0) throw new Error(`ffmpeg failed${r.error ? `: ${r.error.message}` : ''}`);
-  };
-  const fps = Number(opt('fps', 15));
-  const scaled = `scale=${Number(opt('width', 960))}:-2:flags=lanczos`;
-  run('-vf', `fps=${fps},${scaled},split[a][b];[a]palettegen=max_colors=192:stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=5`, '-loop', '0', out);
-  if (opt('mp4')) run('-vf', `fps=30,scale=${width}:-2:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-crf', '20', '-preset', 'slow', '-movflags', '+faststart', '-an', opt('mp4'));
-  console.log(`${shots.length} frames over ${(shots.at(-1).at - shots[0].at).toFixed(1)} s`);
+  console.log(encode({ shots, folder: frames, gif: out, mp4: opt('mp4'), width, gifWidth: Number(opt('width', 960)), fps: Number(opt('fps', 15)) }));
 } finally {
   await page.close();
   rmSync(frames, { recursive: true, force: true, maxRetries: 5 });
