@@ -4,7 +4,7 @@ A small pixel town that lives in a real Postgres database, with every change to 
 something terrible to it, and one click on **Undo** puts it right. Or drag the slider, and see the whole town as
 it was at any earlier moment.
 
-![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 39 buildings and 11 shops, 66 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
+![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 41 buildings and 11 shops, 64 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
 
 *A real `DELETE FROM buildings;`, then one click on Undo. Whatever changed in the meantime is left alone, and if
 anything did, the bar says what. This is the page itself, recorded in a headless browser by [`tools/clip.mjs`](tools/clip.mjs)
@@ -34,7 +34,7 @@ from source.
 
 Press the big red button. It runs `DELETE FROM buildings;`, for real. Then press Undo, or Ctrl+Z.
 
-![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 39 buildings and 13 shops, 70 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
+![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 40 buildings and 11 shops, 65 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
 
 If something else on your computer already uses port 8090, Compose stops with "port is already allocated".
 Change the left-hand `8090` under `ports:` in `compose.yaml` to a free port, and open that one instead.
@@ -83,7 +83,7 @@ Only the townsfolk stop. What you do yourself, with the buttons or in psql, stil
 undo bar and can be undone. That makes a quiet town handy for trying things out: the list shows only your
 own changes. The slider shades each paused stretch.
 
-![The townsfolk paused for 26 seconds: the button at the top says "Resume the townsfolk", a sign over the town says "Paused since 3:59:11 PM. Your own changes still go on record.", the counter shows 0.0 changes a second, and the pointer on the striped end of the slider says "Townsfolk paused, 26 seconds so far".](docs/paused.png)
+![The townsfolk paused for 26 seconds: the button at the top says "Resume the townsfolk", a sign over the town says "Paused since 4:06:30 PM. Your own changes still go on record.", the counter shows 0.0 changes a second, and the pointer on the striped end of the slider says "Townsfolk paused, 26 seconds so far".](docs/paused.png)
 
 ### What happened to this
 
@@ -91,7 +91,7 @@ Click anything in town: a house, a person, a tree. The list on the right turns i
 first, with the time of each change and the old and new values. Each change has its own **Undo**, which
 takes back only what that change did to this one thing. If the change did more, the entry says so.
 
-![A house's story beside the town: a portrait of 12 Acorn Street and who lives there, then "Painted the roof pink", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
+![A house's story beside the town: a portrait of 1 Fern Road and who lives there, then "Painted the roof teal", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
 
 Click a time in the story to see the town just after that change. If the thing was different then, a
 **Put it back as it was then** button shows what that would change today. While you look at the past, the

@@ -7,7 +7,10 @@
 //   paused.png  the townsfolk paused, with the sign and the stripes on the slider
 //   night.png   the town at night
 //
-//   node tools/pictures.mjs docs [--url http://127.0.0.1:8090]
+//   node tools/pictures.mjs docs [--url http://127.0.0.1:8090] [--only story,night]
+//
+// --only takes just the pictures named. rewind and story need the red button to
+// have been pressed and undone before, by this tool or by clip.mjs.
 //
 // Like clip.mjs it really presses the red button, Undo and Pause, so point it at a
 // town of your own that has been running for a minute or so. It resumes the
@@ -20,6 +23,8 @@ const args = process.argv.slice(2);
 const folder = args[0];
 const opt = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
 const base = opt('url', 'http://127.0.0.1:8090');
+const only = opt('only')?.split(',');
+const want = (name) => !only || only.includes(name);
 if (!folder) {
   console.error('Say which folder the pictures go in, such as docs.');
   process.exit(2);
@@ -70,71 +75,95 @@ try {
   }
 
   // The red button, and the bar a moment later.
-  await click('.disaster.worst');
-  await until('the undo bar', '!document.querySelector("#oops").hidden && !!document.querySelector("#oops .undo")');
-  await sleep(2200); // the houses have sunk
-  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
-  await shoot('oops.png');
-  await click('#oops .undo');
-  await until('the undo', '/Put back/.test(document.querySelector("#oops").textContent)');
-  await sleep(6000); // the town builds itself up again, and life goes on a little
+  if (want('oops')) {
+    await click('.disaster.worst');
+    await until('the undo bar', '!document.querySelector("#oops").hidden && !!document.querySelector("#oops .undo")');
+    await sleep(2200); // the houses have sunk
+    await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
+    await shoot('oops.png');
+    await click('#oops .undo');
+    await until('the undo', '/Put back/.test(document.querySelector("#oops").textContent)');
+    await sleep(6000); // the town builds itself up again, and life goes on a little
+  }
 
   // The slider, one change at a time, back to the red button.
-  await size(1280, 640);
-  await go('/?hour=12');
-  await page.evaluate('document.querySelector("#timeline").focus()');
-  for (let i = 0; ; i++) {
-    if (i > 200) throw new Error("the red button wasn't found on the slider");
-    await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
-    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
-    await sleep(300);
-    if (await page.evaluate('/^Deleted \\d+ buildings/.test(document.querySelector("#past-what").textContent.replace(/^.*?: /, ""))')) break;
+  if (want('rewind')) {
+    await size(1280, 640);
+    await go('/?hour=12');
+    await page.evaluate('document.querySelector("#timeline").focus()');
+    for (let i = 0; ; i++) {
+      if (i > 200) throw new Error("the red button wasn't found on the slider");
+      await page.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+      await page.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+      await sleep(300);
+      if (await page.evaluate('/^Deleted \\d+ buildings/.test(document.querySelector("#past-what").textContent.replace(/^.*?: /, ""))')) break;
+    }
+    await sleep(2500); // the light and the film settle
+    await shoot('rewind.png');
   }
-  await sleep(2500); // the light and the film settle
-  await shoot('rewind.png');
 
   // A house's story: one the red button tore down, with the most changes.
-  await size(1366, 650);
-  await go('/?hour=12');
-  const house = await page.evaluate(`(async () => {
-    const state = await (await fetch('/api/state')).json();
-    let best = null;
-    for (const b of state.tables.buildings.rows) {
-      if (!['house', 'cottage', 'townhouse'].includes(b.kind)) continue;
-      const story = await (await fetch('/api/row?table=buildings&key=' + b.id)).json();
-      const n = story.changes.filter((c) => c.kind === 'change').length;
-      if (!best || n > best.n) best = { n, x: Number(b.x), y: Number(b.y) };
+  if (want('story')) {
+    await size(1366, 650);
+    await go('/?hour=12');
+    // Houses, most changes first, with a few spots on each in page pixels: a person
+    // or a tree may stand in front of one spot.
+    const houses = await page.evaluate(`(async () => {
+      const state = await (await fetch('/api/state')).json();
+      const town = document.querySelector('#town').getBoundingClientRect();
+      const across = town.width / (40 * 16); // the map is 40 tiles of 16 pixels across
+      const found = [];
+      for (const b of state.tables.buildings.rows) {
+        if (!['house', 'cottage', 'townhouse'].includes(b.kind)) continue;
+        const story = await (await fetch('/api/row?table=buildings&key=' + b.id)).json();
+        const n = story.changes.filter((c) => c.kind === 'change').length;
+        const spots = [[10, 9], [6, 4], [16, 6], [22, 9]].map(([dx, dy]) =>
+          [Math.round(town.left + (b.x * 16 + dx) * across), Math.round(town.top + (b.y * 16 + dy) * across)]);
+        found.push({ n, name: b.name, spots });
+      }
+      return found.sort((a, b) => b.n - a.n).slice(0, 5);
+    })()`);
+    let opened = false;
+    for (const { name, spots } of houses) {
+      for (const spot of spots) {
+        await clickAt(...spot);
+        await sleep(500);
+        opened = await page.evaluate(`!document.querySelector("#story").hidden && document.querySelector("#story").textContent.includes(${JSON.stringify(name)})`);
+        if (opened) break;
+      }
+      if (opened) break;
     }
-    const town = document.querySelector('#town').getBoundingClientRect();
-    const across = town.width / document.querySelector('#town').width;
-    return best && [Math.round(town.left + (best.x * 16 + 10) * across), Math.round(town.top + (best.y * 16 + 9) * across)];
-  })()`);
-  if (!house) throw new Error('no house in town');
-  await clickAt(...house);
-  await until('the story', '!document.querySelector("#story").hidden');
-  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
-  await sleep(1500);
-  await shoot('story.png');
+    if (!opened) throw new Error("couldn't open a house's story");
+    await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
+    await sleep(1500);
+    await shoot('story.png');
+  }
 
   // The townsfolk paused, with the pointer on the paused stretch of the slider.
-  await go('/?hour=12');
-  await click('#hush');
-  await until('the pause', 'document.querySelector("#hush").getAttribute("aria-pressed") === "true"');
-  await sleep(25000);
-  const stretch = await page.evaluate(`(() => {
-    const r = document.querySelector('#timeline').getBoundingClientRect();
-    return [Math.round(r.right - 14), Math.round(r.top + r.height / 2)];
-  })()`);
-  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: stretch[0], y: stretch[1] });
-  await sleep(600);
-  await shoot('paused.png');
-  await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
-  await click('#hush');
-  await until('the townsfolk to go on', 'document.querySelector("#hush").getAttribute("aria-pressed") === "false"');
+  if (want('paused')) {
+    await size(1366, 650);
+    await go('/?hour=12');
+    await click('#hush');
+    await until('the pause', 'document.querySelector("#hush").getAttribute("aria-pressed") === "true"');
+    await sleep(25000);
+    const stretch = await page.evaluate(`(() => {
+      const r = document.querySelector('#timeline').getBoundingClientRect();
+      return [Math.round(r.right - 14), Math.round(r.top + r.height / 2)];
+    })()`);
+    await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: stretch[0], y: stretch[1] });
+    await sleep(600);
+    await shoot('paused.png');
+    await page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1360, y: 5 });
+    await click('#hush');
+    await until('the townsfolk to go on', 'document.querySelector("#hush").getAttribute("aria-pressed") === "false"');
+  }
 
   // The town at night.
-  await go('/?hour=23', 5000);
-  await shoot('night.png');
+  if (want('night')) {
+    await size(1366, 650);
+    await go('/?hour=23', 5000);
+    await shoot('night.png');
+  }
 } finally {
   await page.close();
 }
