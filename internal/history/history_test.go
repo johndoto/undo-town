@@ -175,9 +175,15 @@ func TestTornTailIsCutOff(t *testing.T) {
 		if s.Last() != 2 || s.LastLSN() != 110 {
 			t.Fatalf("%s: last = %d", name, s.Last())
 		}
+		if cut := s.CutOff(); cut != int64(len(data))-keep {
+			t.Fatalf("%s: says %d bytes were cut off, but %d were", name, cut, int64(len(data))-keep)
+		}
 		add(t, s, 120, insert(9, "new"))
 		s.Close()
 		s = open(t, dir, Options{})
+		if s.CutOff() != 0 {
+			t.Fatalf("%s: a whole history was cut", name)
+		}
 		if r, err := s.Read(3); err != nil || r.Changes[0].New[0].Text != "9" {
 			t.Fatalf("%s: after the repair: %+v %v", name, r, err)
 		}

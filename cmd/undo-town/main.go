@@ -75,6 +75,9 @@ func record(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
+	if n := store.CutOff(); n > 0 {
+		log.Warn("cut off a half-written record at the end of the history; Postgres will send it again", "bytes", n)
+	}
 	rec := recorder.New(os.Getenv("DATABASE_URL"), store, log)
 
 	ctx, cancel := context.WithCancelCause(ctx)

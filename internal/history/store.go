@@ -73,6 +73,7 @@ type Store struct {
 	state     *State
 	mismatch  error
 	changed   chan struct{}
+	cutOff    int64 // bytes of a torn record removed by Open
 }
 
 // shape is the set of tables in force from one Start record until the next.
@@ -229,6 +230,7 @@ func (s *Store) loadSegment(first uint64, newest bool) error {
 			if err := f.Truncate(seg.size); err != nil {
 				return err
 			}
+			s.cutOff = fi.Size() - seg.size
 			return f.Sync()
 		}
 		if want := uint64(len(s.index)) + 1; rec.Seq != want {
@@ -451,6 +453,11 @@ func (s *Store) LastLSN() uint64 {
 	}
 	return s.state.LSN
 }
+
+// CutOff is the number of bytes that Open removed from the end of the newest
+// file, because they were a record that a crash had left half-written. It is 0
+// after a clean stop.
+func (s *Store) CutOff() int64 { return s.cutOff }
 
 // Changed returns a channel that is closed when there are new records.
 func (s *Store) Changed() <-chan struct{} {
