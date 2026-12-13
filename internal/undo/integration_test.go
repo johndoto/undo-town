@@ -156,6 +156,36 @@ func (l *lab) takeBack(seq uint64) (uint64, string) {
 	return r.Seq, left
 }
 
+// lastTree plants one more tree once the townsfolk have stopped, and waits until
+// it is on record. Records come in the order Postgres committed them, so then
+// everything before it is on record too. Waiting for any new record isn't enough:
+// that could be one of the townsfolk's last ones, or an undo.
+func (l *lab) lastTree() {
+	l.t.Helper()
+	before := l.store.Last()
+	l.sql(`INSERT INTO trees (kind, x, y) VALUES ('last', 97, 97)`)
+	l.until("the last tree to be recorded", func() (found bool) {
+		l.store.Range(before+1, l.store.Last(), func(r *history.Record) error {
+			for _, c := range r.Changes {
+				found = found || c.Table == "trees" && c.Op == history.Insert && slices.Contains(c.New, history.Text("last"))
+			}
+			return nil
+		})
+		return found
+	})
+}
+
+// undoneBy says whether a record after before is the undo of record seq.
+func (l *lab) undoneBy(before, seq uint64) (found bool) {
+	l.store.Range(before+1, l.store.Last(), func(x *history.Record) error {
+		if of, _, _ := x.Undoes(); of == seq {
+			found = true
+		}
+		return nil
+	})
+	return found
+}
+
 // look returns every row of every table as text, straight from the database.
 func (l *lab) look() map[string]string {
 	l.t.Helper()
@@ -455,9 +485,13 @@ func TestUndoInABusyTown(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 		start := time.Now()
+		last := l.store.Last()
 		res, err := l.undo.Undo(l.ctx, seq)
 		if err != nil {
 			t.Fatalf("%s: %v", d.ID, err)
+		}
+		if len(res.Changes) > 0 {
+			l.until("the undo of "+d.ID+" to be recorded", func() bool { return l.undoneBy(last, seq) })
 		}
 		t.Logf("%s: put back %d rows in %v, left %d: %s", d.ID, len(res.Changes), time.Since(start).Round(time.Millisecond), len(res.Left),
 			describe.LeftAlone(res.Left, describe.Lookup{Table: func(n string) *history.Table { return l.store.Tables(seq)[n] }}))
@@ -478,7 +512,7 @@ func TestUndoInABusyTown(t *testing.T) {
 	stop()
 	<-lived
 	// The record still matches the database, row for row.
-	l.do(`INSERT INTO trees (kind, x, y) VALUES ('last', 97, 97)`)
+	l.lastTree()
 	if err := l.store.Mismatch(); err != nil {
 		t.Error(err)
 	}

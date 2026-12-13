@@ -143,15 +143,44 @@ test('taking back one row of a change says nothing about a moment', () => {
   shows('Put back 3 Fern Road', '', true);
 });
 
-test('putting one thing back keeps the offer to undo the disaster', async () => {
+// Undo takes back the last thing done, so a restore takes over from an older offer,
+// whichever comes first: the answer to the request or the record in the stream.
+test('a restore takes over from an older offer, and Undo takes back the restore', async () => {
+  oops.hear(change(6, 'Renamed 3 buildings'));
+  answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: 'Its shop stayed away.' };
+  const asking = oops.repair('/api/restore/5?table=buildings&key=3');
+  oops.hear(restored);
+  shows('Put back 3 Fern Road', from, true);
+  await asking;
+  shows('Put back 3 Fern Road', from, true);
+  oops.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.deepEqual(asked, ['/api/restore/5?table=buildings&key=3', '/api/undo/8']);
+});
+
+test('a restore takes over from the disaster also when the answer comes first', async () => {
+  oops.hear(deleted);
+  answer = { ok: true, changed: true, text: 'Put back 39 buildings', left: '' };
+  await oops.repair('/api/restore/5?table=buildings');
+  shows('Put back 39 buildings', '', false); // nothing to press until its record comes
+  ctrlZ();
+  assert.deepEqual(asked, ['/api/restore/5?table=buildings']);
+  oops.hear(change(8, 'Put back 39 buildings', { restores: { seq: 5, time: 1 } }));
+  shows('Put back 39 buildings', `As it was at ${clockText(1)}.`, true);
+  ctrlZ();
+  await settle();
+  assert.equal(asked.at(-1), '/api/undo/8');
+});
+
+test('putting one row of the disaster back is the newest thing to undo', async () => {
   oops.hear(deleted);
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: '' };
   await oops.repair('/api/undo/7?table=buildings&key=3');
-  oops.hear(restored);
-  shows('Deleted 38 buildings', 'Put back 3 Fern Road. Its shop stayed away.', true);
+  oops.hear(change(8, 'Put back 3 Fern Road', { restores: { seq: 7, time: 1, row: true } }));
+  shows('Put back 3 Fern Road', '', true);
   ctrlZ();
   await settle();
-  assert.equal(asked.at(-1), '/api/undo/7');
+  assert.equal(asked.at(-1), '/api/undo/8');
 });
 
 test('what cannot be put back is said plainly', async () => {

@@ -59,18 +59,16 @@ export class Oops {
     this.seq = 0; // the record that the button would undo, or 0
     this.what = ''; // that record in words
     this.newest = 0; // the newest record ever offered
-    this.mild = false; // the offer is to undo a repair, which can give way to any other
     this.repairs = 0; // how many repairs the stream has told about
   }
 
-  // hear takes in a record from the live stream.
+  // hear takes in a record from the live stream. A restore that changed something is
+  // the newest thing done by hand, so it takes over the bar like any other: Undo and
+  // Ctrl+Z always take back the last thing, never an older one under it.
   hear(record) {
     if (record.undoes || record.restores) this.repairs += 1;
     if (record.undoes) this.settled(record.undoes, record.text, record.left);
-    else if (record.restores && this.seq && !this.mild) {
-      this.busy = false;
-      this.say(sentences(record.text, record.left));
-    } else if (!byHand(record)) return;
+    else if (!byHand(record)) return;
     else if (!record.same) this.offer(record);
     else this.say(record.total ? `${record.text}.` : NOTHING);
   }
@@ -90,8 +88,7 @@ export class Oops {
     this.what = record.text;
     this.busy = false;
     // A restore may replace newer values, so it can be undone from here as well.
-    this.mild = Boolean(record.restores);
-    if (this.mild) {
+    if (record.restores) {
       // Say which moment it came from. One row of a change taken back is like an undo.
       const { time, row } = record.restores;
       this.show('done', this.what, row ? (record.left ?? '') : sentences(`As it was at ${clockText(time)}`, record.left), OFFER);
@@ -140,6 +137,9 @@ export class Oops {
     clearTimeout(slow);
     this.busy = false;
     if (state === 'done' && this.repairs > repairs) return; // the stream was quicker
+    // Something was put back, and its record is on the way with the stream to take
+    // over the bar. Until then, an older offer mustn't sit on top of it.
+    if (state === 'done') this.seq = 0;
     if (this.seq) this.say(sentences(text, left));
     else this.show(state, text, left ?? '', left ? ANSWER * 2 : ANSWER);
   }

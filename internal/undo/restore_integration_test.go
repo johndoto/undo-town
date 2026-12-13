@@ -280,7 +280,7 @@ func TestRestoreInABusyTown(t *testing.T) {
 	}
 	stop()
 	<-lived
-	l.do(`INSERT INTO trees (kind, x, y) VALUES ('last', 97, 97)`)
+	l.lastTree()
 	if err := l.store.Mismatch(); err != nil {
 		t.Error(err)
 	}
