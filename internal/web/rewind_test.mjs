@@ -58,9 +58,10 @@ test('a pause of the townsfolk keeps its real width, unless it is very long', ()
 
 test('what is paused under the pointer', () => {
   const paused = [[1000, 2000], [5000, 0]];
-  assert.deepEqual(pausedAt(paused, 1500, 9000), [1000, 2000]);
-  assert.deepEqual(pausedAt(paused, 8000, 9000), [5000, 9000]);
-  assert.equal(pausedAt(paused, 3000, 9000), undefined);
+  assert.equal(pausedAt(paused, 1500, 9000), 'Townsfolk paused for 1 second');
+  assert.equal(pausedAt(paused, 8000, 129_000), 'Townsfolk paused, 2 minutes so far');
+  assert.equal(pausedAt([[0, 400]], 200, 9000), 'Townsfolk paused for a moment');
+  assert.equal(pausedAt(paused, 3000, 9000), '');
 });
 
 test('how long ago', () => {

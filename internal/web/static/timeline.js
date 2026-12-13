@@ -55,9 +55,14 @@ export function unfold(folds, paused, now) {
   return out.filter(([a, b]) => b - a >= FOLD);
 }
 
-// pausedAt finds the paused stretch at a moment, with a real end.
+// pausedAt says whether the townsfolk were paused at a moment, and for how long,
+// or gives "" if they weren't.
 export function pausedAt(paused, time, now) {
-  return paused.map(([a, b]) => [a, b || now]).find(([a, b]) => time >= a && time <= b);
+  const found = paused.find(([a, b]) => time >= a && time <= (b || now));
+  if (!found) return '';
+  const [a, b] = found;
+  const long = agoText((b || now) - a).replace(/ ago$/, '').replace('just now', 'a moment');
+  return b ? `Townsfolk paused for ${long}` : `Townsfolk paused, ${long} so far`;
 }
 
 const hm = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -338,8 +343,7 @@ export class Timeline {
     const time = near ? near.time : axis.time(hover);
     const lines = [clockText(time, this.now())];
     if (near) lines.push(this.wordsFor(near.seq));
-    const quiet = pausedAt(this.data.paused ?? [], time, this.now());
-    if (quiet) lines.push(`The townsfolk were paused for ${agoText(quiet[1] - quiet[0]).replace(/ ago$/, '').replace('just now', 'a moment')}.`);
+    lines.push(pausedAt(this.data.paused ?? [], time, this.now()));
     const text = lines.filter(Boolean).join('\n');
     if (tip.dataset.text !== text) {
       tip.dataset.text = text;
