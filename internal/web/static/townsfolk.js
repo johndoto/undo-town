@@ -65,7 +65,8 @@ export class Townsfolk {
     button.ariaPressed = String(paused);
     button.dataset.paused = String(paused);
     const label = paused ? 'Resume the townsfolk' : 'Pause the townsfolk';
-    if (button.textContent !== label) button.replaceChildren(el('span', { className: 'hush-icon', ariaHidden: 'true' }), label);
+    // The page's HTML has the words without the icon, so look for both.
+    if (button.textContent !== label || !button.querySelector('.hush-icon')) button.replaceChildren(el('span', { className: 'hush-icon', ariaHidden: 'true' }), label);
     button.title = paused
       ? 'Let ordinary life go on again'
       : 'Stop ordinary life for a while. Nothing happens in town until you press Resume, but whatever you do yourself, here or in psql, still goes on record and can be undone.';
