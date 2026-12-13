@@ -18,5 +18,5 @@ already on the visitor's computer.
 | Image | Licence of the main software |
 | --- | --- |
 | [postgres](https://hub.docker.com/_/postgres) | PostgreSQL Licence |
-| [golang](https://hub.docker.com/_/golang), only to build | BSD 3-Clause |
+| [golang](https://hub.docker.com/_/golang), only to build, test and measure | BSD 3-Clause |
 | [alpine](https://hub.docker.com/_/alpine) | Various open source licences, per package |

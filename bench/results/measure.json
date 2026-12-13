@@ -1,0 +1,109 @@
+{
+  "when": "2026-12-13 15:16 UTC",
+  "machine": {
+    "name": "Docker on a Windows desktop PC",
+    "cpus": 32,
+    "os": "linux/amd64",
+    "go": "go1.26.12",
+    "postgres": "18.7"
+  },
+  "writers": 8,
+  "phases": [
+    {
+      "name": "steady, 100 transactions a second",
+      "asked_per_second": 100,
+      "seconds": 20.0063351,
+      "txns": 2008,
+      "changes": 10218,
+      "txns_per_second": 100.36820786831666,
+      "changes_per_second": 510.73822111477074,
+      "delay": {
+        "N": 2008,
+        "Mean": 5882483,
+        "P50": 2517600,
+        "P99": 75843900,
+        "Max": 128375200
+      },
+      "commit": {
+        "N": 2008,
+        "Mean": 2175101,
+        "P50": 540500,
+        "P99": 49952900,
+        "Max": 117341200
+      }
+    },
+    {
+      "name": "steady, 1000 transactions a second",
+      "asked_per_second": 1000,
+      "seconds": 20.0130938,
+      "txns": 19965,
+      "changes": 101294,
+      "txns_per_second": 997.5968832964746,
+      "changes_per_second": 5061.386360963341,
+      "delay": {
+        "N": 19965,
+        "Mean": 4961049,
+        "P50": 2733200,
+        "P99": 64592200,
+        "Max": 196361500
+      },
+      "commit": {
+        "N": 19965,
+        "Mean": 1067801,
+        "P50": 582200,
+        "P99": 10105600,
+        "Max": 151641500
+      }
+    },
+    {
+      "name": "as fast as the writers can",
+      "asked_per_second": 0,
+      "seconds": 30.7128153,
+      "txns": 173463,
+      "changes": 889248,
+      "txns_per_second": 5647.902945582458,
+      "changes_per_second": 28953.64659064648,
+      "delay": {
+        "N": 173463,
+        "Mean": 13397880,
+        "P50": 13051400,
+        "P99": 27133000,
+        "Max": 199325600
+      },
+      "commit": {
+        "N": 173463,
+        "Mean": 629560,
+        "P50": 476900,
+        "P99": 2389300,
+        "Max": 102890800
+      }
+    }
+  ],
+  "records": 195437,
+  "changes": 1000760,
+  "log_bytes": 57695330,
+  "snapshot_bytes": 22609338,
+  "snapshots": 224,
+  "disk_bytes": 80304668,
+  "disk_bytes_per_million_changes": 80243682.80107118,
+  "log_bytes_per_million_changes": 57651514.84871498,
+  "rewind": {
+    "N": 1000,
+    "Mean": 4840253,
+    "P50": 3728100,
+    "P99": 12017500,
+    "Max": 14407500
+  },
+  "rewind_bytes": 197725,
+  "row_story": {
+    "N": 100,
+    "Mean": 2426569,
+    "P50": 2094100,
+    "P99": 4336800,
+    "Max": 5266600
+  },
+  "row_changes": 5772,
+  "open_ns": 382113600,
+  "open_heap": 10639288,
+  "town_rows": 7156
+}

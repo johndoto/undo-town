@@ -84,9 +84,11 @@ with a new town, run `docker compose down -v`, which deletes both.
 4. Only then does it tell Postgres "I have everything up to here", and only then does the change show
    up on the page.
 
-If the recorder dies between steps 3 and 4, Postgres sends the transaction again, and the recorder
-skips it because it already has that log position. If it dies in the middle of step 3, the half-written
-record fails its checksum, gets cut off on the next start, and is sent again.
+If the recorder dies between steps 3 and 4, Postgres still thinks the transaction is missing. On the next
+start the recorder asks for the feed to go on after the last log position in its files, and skips anything
+at or before it that comes again. If it dies in the middle of step 3, the half-written record fails its
+checksum, gets cut off on the next start (the log says so), and is sent again. The
+[crash test](#kill-it-and-measure-it) does both, many times over.
 
 ## How undo works
 
@@ -175,6 +177,64 @@ See what's in the files, without the page or the database:
 docker compose exec recorder undo-town history -last 10 -v
 ```
 
+## Kill it, and measure it
+
+Two commands put the promises to the test. Each starts with a fresh database of its own, apart from the
+town, and saves what it found in [`bench/results`](bench/results), as Markdown and as JSON:
+
+```
+docker compose -f compose.bench.yaml run --rm crash
+docker compose -f compose.bench.yaml run --rm measure
+docker compose -f compose.bench.yaml down -v
+```
+
+**`crash`** starts the real recorder program and, while eight connections write to a town as fast as they
+can, kills it with `SIGKILL` at random moments for two minutes (`CRASH_FOR=5m` for longer), starting it again
+each time. Some kills land while it is still starting up. A kill seldom lands in the middle of a write, so
+after every third one the test does what that would leave behind: it appends the first part of a record to
+the end of the newest file. Every transaction carries a label of its own (`pg_logical_emit_message`), so
+afterwards the test looks for each committed one in the history. It must be there exactly once, with every
+row it changed, in log order, and the last moment in the history must equal the real tables, value for value.
+The command fails if anything is off. To check the check, it was also run once against a recorder with its
+repeat-skipping taken out, and that run failed straight away.
+
+From the latest run ([crash.md](bench/results/crash.md)):
+
+| | |
+| --- | ---: |
+| Kills | 75, of which 12 while starting up |
+| Half-written records left behind, and cut off on the next start | 25 of 25 |
+| Transactions committed during the kills | 700,949 (3,561,612 rows) |
+| Found in the history | 700,949: none lost, none stored twice, none out of order, no gaps |
+
+**`measure`** runs the recorder inside the program, with the same settings as the real one, writes town life
+at two steady rates and then as fast as eight connections can until a million changes are recorded, and times
+everything on the way. From the latest run ([measure.md](bench/results/measure.md)):
+
+| | |
+| --- | ---: |
+| Changes per second, as fast as the writers could go | 28,954 (5,648 transactions/s), and the recorder kept up |
+| Commit-to-capture delay at 100 transactions/s: p50, p99 | 2.5 ms, 76 ms |
+| Commit-to-capture delay at full speed: p50, p99 | 13 ms, 27 ms |
+| Rewind to a random moment, the slowest 1% (p99), whole answer over HTTP | 12 ms |
+| Disk per million changes, segments and snapshots | 77 MB |
+| Opening a history of a million changes, every checksum checked | 382 ms |
+
+Both ran on Docker on a Windows desktop PC, with the writers, the recorder and Postgres on the same machine.
+The figures move by a fair bit from run to run, so take them as an order of size.
+
+What the numbers say:
+
+- **Delay** counts from the commit time Postgres gives a transaction until it is synced on the recorder's disk.
+  Postgres only sends a transaction once its own log is on disk, so the slow end mostly is Postgres's own flush:
+  at 100 transactions a second its COMMIT took up to 50 ms at p99 by itself. At full speed the median is higher
+  because the recorder lets a batch build up for up to 20 ms, so that many transactions share one disk flush.
+- **Rewinding** stays fast because no moment is more than a few thousand changes from a snapshot. The price is
+  disk: the snapshots are 22 MB of the 77.
+- **A change** is one row: a transaction that repaints a street is several. Because of `REPLICA IDENTITY FULL`, an
+  update arrives with the whole row before and after. The files keep the row before in full, and of the row after
+  only the columns that are different.
+
 ## Good to know
 
 - **It isn't a backup system and isn't for production.** It's a demo for one viewer on one computer.
@@ -211,6 +271,8 @@ docker compose exec recorder undo-town history -last 10 -v
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk and the disasters |
 | `internal/web` | The page, the live stream and `/metrics` for Prometheus |
+| `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
+| `bench/results` | What they found the last time they ran |
 | `tools/shot.mjs` | Takes pictures of the page with a headless browser |
 
 ## Settings
@@ -241,5 +303,7 @@ were, and do it again in a town that is much too busy:
 docker compose -f compose.test.yaml run --rm test
 docker compose -f compose.test.yaml down -v
 ```
+
+The crash test and the measurements are described in [Kill it, and measure it](#kill-it-and-measure-it).
 
 Everything used here and its licence is listed in [CREDITS.md](CREDITS.md).

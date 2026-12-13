@@ -1,0 +1,38 @@
+{
+  "when": "2026-12-13 15:12 UTC",
+  "machine": {
+    "name": "Docker on a Windows desktop PC",
+    "cpus": 32,
+    "os": "linux/amd64",
+    "go": "go1.26.12",
+    "postgres": "18.7"
+  },
+  "seconds": 121.2074362,
+  "writers": 8,
+  "kills": 75,
+  "kills_starting": 12,
+  "tears": 25,
+  "torn": 25,
+  "torn_bytes": 2473,
+  "ahead": 24,
+  "writer_txns": 700949,
+  "writer_changes": 3561612,
+  "txns_per_second": 5783.052772796789,
+  "failed": 8,
+  "verdict": {
+    "Expected": 700949,
+    "Found": 700949,
+    "Unsure": 1,
+    "UnsureFound": 0,
+    "Records": 700949,
+    "Changes": 3561612,
+    "Lost": null,
+    "Doubled": null,
+    "Short": null,
+    "Strange": null,
+    "OutOfOrder": 0,
+    "Gaps": null
+  },
+  "tables_same": true,
+  "pass": true
+}
