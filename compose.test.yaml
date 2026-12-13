@@ -7,7 +7,9 @@ name: undo-town-test
 services:
   db:
     image: postgres:18.7-alpine
-    command: ["postgres", "-c", "wal_level=logical", "-c", "shared_buffers=64MB"]
+    # The data lives in memory and counts against mem_limit. Left at its default of
+    # 1GB, the WAL grows with every run until the database is killed mid-test.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "shared_buffers=64MB", "-c", "max_wal_size=64MB", "-c", "min_wal_size=32MB"]
     environment:
       POSTGRES_USER: test
       POSTGRES_PASSWORD: test

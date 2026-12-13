@@ -326,7 +326,11 @@ func TestPastMomentsMatchTheRealTables(t *testing.T) {
 				case n < 75: // takes its children along
 					qs = []string{fmt.Sprintf(`DELETE FROM parent WHERE id = %d`, a)}
 				case n < 85: // the key itself changes
-					qs = []string{fmt.Sprintf(`UPDATE child SET a = a + 100 WHERE a = %d AND b = '%d'`, r.IntN(50), w)}
+					// Only this writer makes rows with this b, so a row it moved before
+					// and one it added later at the same a would meet at a + 100. The
+					// move is skipped then, or the key would be taken.
+					c := r.IntN(50)
+					qs = []string{fmt.Sprintf(`UPDATE child SET a = a + 100 WHERE a = %d AND b = '%d' AND NOT EXISTS (SELECT FROM child WHERE a = %d AND b = '%d')`, c, w, c+100, w)}
 				case n < 92:
 					qs = []string{`UPDATE odd SET n = n + 1, at = clock_timestamp(), list = array_append(list[1:3], 'ü'), raw = raw || '\x01' WHERE id = 1`}
 				case n < 97: // many rows at once
@@ -348,7 +352,7 @@ func TestPastMomentsMatchTheRealTables(t *testing.T) {
 				gate.RUnlock()
 				// Writers that get in each other's way are rolled back, which is fine.
 				if err != nil && !strings.Contains(err.Error(), "deadlock") && !strings.Contains(err.Error(), "foreign key") {
-					t.Error(err)
+					t.Errorf("writer %d: %v, in %q", w, err, qs)
 					return
 				}
 			}
