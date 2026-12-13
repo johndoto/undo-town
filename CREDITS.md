@@ -28,8 +28,8 @@ the clip is drawn by `tools/clip.mjs`. These programs made them but aren't part 
 
 | Tool | Licence | Used for |
 | --- | --- | --- |
-| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs` and the page's tests |
+| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs`, `tools/flowclip.mjs`, `tools/encode.mjs` and the page's tests |
 | A Chromium-based browser, headless | [Chromium](https://www.chromium.org): BSD 3-Clause | Draws the page for the pictures and the clip |
-| [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later (the builds used are GPL) | Turns the recorded frames into `undo.gif` and `undo.mp4` |
+| [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later (the builds used are GPL) | Turns the recorded frames into `undo.gif` and `undo.mp4` (and, with `flowclip.mjs`, a clip of the architecture page) |
 
 The diagram in the README is written in [Mermaid](https://mermaid.js.org) (MIT), which GitHub draws.

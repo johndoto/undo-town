@@ -4,7 +4,7 @@ A small pixel town that lives in a real Postgres database, with every change to 
 something terrible to it, and one click on **Undo** puts it right. Or drag the slider, and see the whole town as
 it was at any earlier moment.
 
-![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 41 buildings and 11 shops, 64 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
+![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 39 buildings and 12 shops, 62 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
 
 *A real `DELETE FROM buildings;`, then one click on Undo. Whatever changed in the meantime is left alone, and if
 anything did, the bar says what. This is the page itself, recorded in a headless browser by [`tools/clip.mjs`](tools/clip.mjs)
@@ -17,7 +17,7 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
-[pause](#how-pausing-works) · [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
 [try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
 [not done, or not checked](#not-done-or-not-checked)
 
@@ -34,7 +34,7 @@ from source.
 
 Press the big red button. It runs `DELETE FROM buildings;`, for real. Then press Undo, or Ctrl+Z.
 
-![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 40 buildings and 11 shops, 65 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
+![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 39 buildings and 12 shops, 61 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
 
 If something else on your computer already uses port 8090, Compose stops with "port is already allocated".
 Change the left-hand `8090` under `ports:` in `compose.yaml` to a free port, and open that one instead.
@@ -83,7 +83,7 @@ Only the townsfolk stop. What you do yourself, with the buttons or in psql, stil
 undo bar and can be undone. That makes a quiet town handy for trying things out: the list shows only your
 own changes. The slider shades each paused stretch.
 
-![The townsfolk paused for 26 seconds: the button at the top says "Resume the townsfolk", a sign over the town says "Paused since 4:06:30 PM. Your own changes still go on record.", the counter shows 0.0 changes a second, and the pointer on the striped end of the slider says "Townsfolk paused, 26 seconds so far".](docs/paused.png)
+![The townsfolk paused for 26 seconds: the button at the top says "Resume the townsfolk", a sign over the town says "Paused since 4:35:29 PM. Your own changes still go on record.", the counter shows 0.0 changes a second, and the pointer on the striped end of the slider says "Townsfolk paused, 26 seconds so far".](docs/paused.png)
 
 ### What happened to this
 
@@ -91,7 +91,7 @@ Click anything in town: a house, a person, a tree. The list on the right turns i
 first, with the time of each change and the old and new values. Each change has its own **Undo**, which
 takes back only what that change did to this one thing. If the change did more, the entry says so.
 
-![A house's story beside the town: a portrait of 1 Fern Road and who lives there, then "Painted the roof teal", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
+![A house's story beside the town: a portrait of 8 Willow Lane, a cottage nobody lives in, then "Put back", "Tore down" (marked Undone) and "Put back" again, each with its time and the old and new values, and an Undo button on the newest.](docs/story.png)
 
 Click a time in the story to see the town just after that change. If the thing was different then, a
 **Put it back as it was then** button shows what that would change today. While you look at the past, the
@@ -105,6 +105,24 @@ the bar says why.
 Add `?hour=23` to the address to see the town at night. Otherwise a day there lasts six minutes.
 
 ![The same town at night, with lit windows and street lamps.](docs/night.png)
+
+### See how it works
+
+**How it works**, at the top of the town page, opens a second page (`/architecture`) that draws the parts as
+signs on a patch of the town's grass, in the order a change meets them on its way to you: the web page, the Go
+recorder (its live stream, history files and change feed, and beside them rewind and undo), and Postgres. The
+townsfolk and you, the two that write to Postgres, stand on the far side. Each sign says in a line or two what
+that part does and why, and shows a live number, such as changes a second or how long the last rewind took.
+**Back to the town** takes you back.
+
+Every dot travelling the roads is a real change, as it happens, slowed down so you can follow it: a townsfolk
+change goes from Postgres through the change feed into the history files and out of the live stream to the
+page. Undo sends a dot the other way, to Postgres, and its record then comes back round like any change. A look
+back with the slider goes from the history files to the page and never touches Postgres. While the townsfolk
+are paused and nobody does anything, the page says it is waiting for changes; nothing is played on a loop.
+Put it beside the town and press a disaster button to see it.
+
+![The architecture page: the web page, the Go recorder in a fenced yard with live stream, history files, change feed, rewind and undo, then Postgres, the townsfolk and "You", on grass with roads between them. A house demolished by hand is travelling through the history files, an undo is on its way to Postgres, and a look back with the slider is going to the page.](docs/architecture.png)
 
 To stop, run `docker compose down`. The town and its history are still there next time. To start over
 with a new town, run `docker compose down -v`, which deletes both.
@@ -462,10 +480,8 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Not done, or not checked
 
-- **There is no architecture page.** A separate page, linked from the town, was planned: the web page, the recorder
-  and Postgres drawn as blocks in the town's pixel style, with every real change and undo travelling across it as it
-  happens. It wasn't built for lack of time. The diagram under [How the data flows](#how-the-data-flows) shows the
-  same parts, but it doesn't move.
+- **The "how it works" page has no clip in this README yet,** only a picture. `tools/flowclip.mjs` records one.
+  On a phone the whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
 - **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
   transactions had its recorder at its 384 MB memory limit, restarted by Docker again and again. Fresh towns and
   the million-change measurement stayed far below that. Undoing 200,000 rows took about 19 seconds.
@@ -490,8 +506,9 @@ long that Postgres gives up keeping its log (512 MB here).
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
 | `tools/shot.mjs` | Takes a picture of the page with a headless browser |
-| `tools/pictures.mjs` | Takes the pictures in this README on a running town: presses the red button, Undo and Pause for real (`node tools/pictures.mjs docs`) |
+| `tools/pictures.mjs` | Takes the pictures in this README on a running town: presses the red button, Undo, Pause and "Demolish one house" for real (`node tools/pictures.mjs docs`) |
 | `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
+| `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs flow.gif --mp4 flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
 | `docs` | The clip and the pictures in this README |
 
 ## Settings
