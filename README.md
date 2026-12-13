@@ -18,7 +18,8 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
 [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
-[try to break it](#try-to-break-it) · [good to know](#good-to-know)
+[try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
+[not done, or not checked](#not-done-or-not-checked)
 
 ## Run it
 
@@ -423,6 +424,19 @@ long that Postgres gives up keeping its log (512 MB here).
   in the history names any that were left out. Tables created later aren't picked up.
 - **If the recorder is away for long,** Postgres keeps at most 512 MB of log for it. After that the
   recorder takes a fresh copy of the tables and reports a gap in the history.
+
+## Not done, or not checked
+
+- **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
+  transactions had its recorder at its 384 MB memory limit, restarted by Docker again and again. Fresh towns and
+  the million-change measurement stayed far below that. Undoing 200,000 rows took about 19 seconds.
+- **One Postgres test failed once and wasn't explained.** `TestRestoreInABusyTown` failed in about 1 of 50 runs
+  during the build, and the reason was lost. It couldn't be made to happen again.
+- **Postgres really giving up the log** (`wal_status = 'lost'`, past 512 MB) was never tested. A dropped slot was
+  (see [Try to break it](#try-to-break-it)), and takes the same path.
+- **The half-written records in the crash test are made by the test,** because a `SIGKILL` almost never lands inside a write.
+- **Small things:** after a big table restore the undo bar can wrap to three lines, and while you look at the past, an
+  "Undone" label in the list describes today, not that moment.
 
 ## Where things are
 
