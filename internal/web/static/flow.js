@@ -1,0 +1,168 @@
+// What travels the diagram on the architecture page, and when. Everything here comes
+// from the recorder's live stream: records that reached the history files, and
+// signals about requests on their way to Postgres. There is no canned loop: when
+// nothing happens, nothing moves, and the page says so.
+//
+// This file only decides. architecture.js draws. Times are in milliseconds and come
+// from outside, so the tests can run without a clock.
+
+// The stops of each journey, by the ids of the blocks on the page (b-<stop>).
+export const ROUTES = {
+  // Ordinary life: the townsfolk write SQL, Postgres commits, the change feed reads
+  // it, it goes on disk, and the live stream takes it to every open page.
+  townsfolk: ['townsfolk', 'postgres', 'feed', 'history', 'stream', 'page'],
+  // The same from psql, or from the disaster buttons.
+  hand: ['you', 'postgres', 'feed', 'history', 'stream', 'page'],
+  // An undo's own record comes back like any other change.
+  back: ['postgres', 'feed', 'history', 'stream', 'page'],
+  // Anything else the recorder notes down, such as the start of recording.
+  note: ['postgres', 'feed', 'history', 'stream', 'page'],
+  // An undo or a restore leaves the page for Postgres.
+  undo: ['page', 'undo', 'postgres'],
+  // The slider asks for a past moment, which is built from the history files alone.
+  rewind: ['history', 'rewind', 'page'],
+};
+
+export const GAP = 450; // least time between two dots setting off on the same road
+export const QUEUE = 6; // dots waiting to set off on one road, before more are only counted
+export const QUIET = 6000; // nothing moving for this long counts as waiting
+const REWIND_EVERY = 700; // dragging asks many times a second; one dot stands for them all
+const FORGET = 60_000; // an undo with no news for this long is let go
+
+// kindOf says which journey a record makes.
+export function kindOf(record) {
+  if (record.kind !== 'change') return 'note';
+  if (record.undoes || record.restores) return 'back';
+  return record.townsfolk ? 'townsfolk' : 'hand';
+}
+
+export class Flow {
+  // on = {
+  //   said(stop, text)  something to show on a block
+  // }
+  constructor(on = {}) {
+    this.on = { said() {}, ...on };
+    this.waiting = []; // dots that haven't set off yet: { kind, route, ... , at }
+    this.moving = new Set(); // dots on their way
+    this.started = {}; // when a dot last set off, by road
+    this.outgoing = []; // undos that left the page and haven't come back yet
+    this.skipped = 0; // dots that were only counted, because too many came at once
+    this.lastRewind = -Infinity;
+    this.lastMoved = -Infinity;
+    this.ids = 0;
+  }
+
+  // record takes a record from the stream.
+  record(record, now) {
+    const kind = kindOf(record);
+    const dot = { kind, record, text: record.text, time: record.time };
+    this.lastMoved = now;
+    if (kind === 'back') {
+      // It waits for its undo to reach Postgres, so nothing seems to come back
+      // before it was sent.
+      const out = this.outgoing.find((o) => !o.record);
+      if (out) {
+        out.record = dot;
+        if (out.arrived) this.release(out, now);
+        return;
+      }
+    }
+    this.queue(dot, now);
+  }
+
+  // signal takes a signal from the stream: { kind, seq, done, changed, text }.
+  signal(s, now) {
+    if (s.kind === 'rewind') {
+      this.on.said('rewind', s.text ? `Rebuilt the town as it was after: ${s.text}` : 'Rebuilt a past moment');
+      if (now - this.lastRewind < REWIND_EVERY) return;
+      this.lastRewind = now;
+      this.lastMoved = now;
+      this.queue({ kind: 'rewind', text: s.text }, now);
+      return;
+    }
+    if (s.kind !== 'undo' && s.kind !== 'restore') return;
+    this.lastMoved = now;
+    if (!s.done) {
+      const dot = { kind: 'undo', how: s.kind, seq: s.seq, since: now };
+      this.outgoing.push(dot);
+      this.on.said('undo', s.kind === 'undo' ? `Taking back record ${s.seq}` : 'Putting something back as it was');
+      this.queue(dot, now);
+      return;
+    }
+    const out = this.outgoing.find((o) => o.how === s.kind && o.seq === s.seq && !o.result);
+    // How it went is told when the dot gets to Postgres, not before.
+    if (!out || out.arrived) this.on.said('undo', s.text);
+    if (!out) return;
+    out.result = s;
+    // Nothing was put back, so no record will come back for it.
+    if (!s.changed && out.arrived && !out.record) this.drop(out);
+  }
+
+  queue(dot, now) {
+    const route = ROUTES[dot.kind];
+    const road = route.slice(0, 2).join('>');
+    const lined = this.waiting.filter((d) => d.road === road);
+    // Undos are few and something waits for each, so they are never only counted.
+    if (lined.length >= QUEUE && dot.kind !== 'undo') {
+      this.skipped += 1;
+      return;
+    }
+    const at = Math.max(now, (lined.at(-1)?.at ?? this.started[road] ?? -Infinity) + GAP);
+    dot.id = this.ids += 1; // an undo in the outgoing list is known by it
+    this.waiting.push({ ...dot, route, road, at });
+  }
+
+  // due hands out the dots that set off now.
+  due(now) {
+    const out = this.waiting.filter((d) => d.at <= now);
+    if (!out.length) return out;
+    this.waiting = this.waiting.filter((d) => d.at > now);
+    for (const d of out) {
+      this.started[d.road] = Math.max(this.started[d.road] ?? -Infinity, d.at);
+      this.moving.add(d.id);
+    }
+    this.lastMoved = now;
+    return out;
+  }
+
+  // arrived is told when a dot has reached its last stop.
+  arrived(dot, now) {
+    this.moving.delete(dot.id);
+    this.lastMoved = now;
+    if (dot.kind !== 'undo') return;
+    const out = this.outgoing.find((o) => o.id === dot.id);
+    if (!out) return;
+    out.arrived = true;
+    if (out.result) this.on.said('undo', out.result.text);
+    if (out.record) this.release(out, now);
+    else if (out.result && !out.result.changed) this.drop(out);
+  }
+
+  release(out, now) {
+    this.drop(out);
+    this.queue(out.record, now);
+  }
+
+  drop(out) {
+    this.outgoing = this.outgoing.filter((o) => o !== out);
+  }
+
+  // state says what the page should say about the flow: 'moving', 'waiting' or
+  // 'lost'. forget() is folded in, so calling this now and then keeps things tidy.
+  state(now, connected = true) {
+    this.outgoing = this.outgoing.filter((o) => now - o.since < FORGET);
+    if (!connected) return 'lost';
+    if (this.moving.size || this.waiting.length || this.outgoing.some((o) => !o.arrived)) return 'moving';
+    return now - this.lastMoved > QUIET ? 'waiting' : 'moving';
+  }
+}
+
+// waitingText puts the waiting into words. paused is the townsfolk's state, if known.
+export function waitingText(quietFor, paused) {
+  const how = quietFor < 60_000 ? `${Math.max(1, Math.round(quietFor / 1000))} seconds` : quietFor < 120_000 ? 'a minute' : `${Math.floor(quietFor / 60_000)} minutes`;
+  const first = Number.isFinite(quietFor) ? `Waiting for changes. Nothing has reached the history for ${how}.` : 'Waiting for changes. Nothing has reached the history since this page opened.';
+  const then = paused
+    ? 'The townsfolk are paused. Press a disaster or Undo on the town page, or change something in psql, and watch it travel.'
+    : 'The townsfolk are quiet for a moment. Anything you change, on the town page or in psql, shows up here.';
+  return [first, then];
+}

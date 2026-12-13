@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Undo Town works</title>
+  <meta name="description" content="How a change travels from Postgres to the page, and an undo back, drawn live from the town's real changes.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="architecture.css">
+  <script type="module" src="architecture.js"></script>
+</head>
+<body class="how-page">
+  <header>
+    <h1><a href="/" class="logo-link" title="Back to the town"><canvas id="logo" role="img" aria-label="Undo Town"></canvas></a></h1>
+    <p class="tagline">How it works. Every dot is a real change in the town, live, slowed down so you can follow it.</p>
+    <a class="to-town" href="/"><span class="to-town-icon" aria-hidden="true"></span>Back to the town</a>
+    <p id="status" class="status" role="status" data-state="starting">Starting</p>
+  </header>
+
+  <main class="how">
+    <div class="diagram-scroll">
+      <div id="diagram" class="diagram">
+        <canvas id="ground" class="ground" aria-hidden="true"></canvas>
+        <canvas id="dots" class="dots" aria-hidden="true"></canvas>
+
+        <section id="b-page" class="block big" aria-labelledby="t-page">
+          <h2 id="t-page"><span class="sign" data-icon="page"></span>The web page</h2>
+          <p class="note">The town you look at. Plain JavaScript and a canvas, no framework. It only shows what the recorder sends, so all it shows is already on disk.</p>
+          <p class="now" data-now="page">&nbsp;</p>
+        </section>
+
+        <div id="b-recorder" class="recorder" role="group" aria-labelledby="t-recorder">
+          <h2 id="t-recorder" class="plaque"><span class="sign" data-icon="recorder"></span>The Go recorder</h2>
+        </div>
+        <p class="recorder-note">One small Go program, built for this project. It reads every change Postgres commits, keeps the town's history on disk, and serves the page.</p>
+
+        <section id="b-stream" class="block" aria-labelledby="t-stream">
+          <h3 id="t-stream"><span class="sign" data-icon="stream"></span>Live stream</h3>
+          <p class="note">Server-sent events. Every page gets each record once, in order, from where it left off.</p>
+          <p class="now" data-now="stream">&nbsp;</p>
+        </section>
+
+        <section id="b-history" class="block" aria-labelledby="t-history">
+          <h3 id="t-history"><span class="sign" data-icon="history"></span>History files</h3>
+          <p class="note">Append-only files with checksums, plus snapshots. Postgres hears "safe" only once a change is on disk.</p>
+          <p class="now" data-now="history">&nbsp;</p>
+        </section>
+
+        <section id="b-feed" class="block" aria-labelledby="t-feed">
+          <h3 id="t-feed"><span class="sign" data-icon="feed"></span>Change feed</h3>
+          <p class="note">Reads Postgres's own log through a replication slot. No triggers or extra columns in the town.</p>
+          <p class="now" data-now="feed">&nbsp;</p>
+        </section>
+
+        <section id="b-rewind" class="block" aria-labelledby="t-rewind">
+          <h3 id="t-rewind"><span class="sign" data-icon="rewind"></span>Rewind</h3>
+          <p class="note">Builds any past moment from a snapshot plus the changes after it. Never touches the live town.</p>
+          <p class="now" data-now="rewind">&nbsp;</p>
+        </section>
+
+        <section id="b-undo" class="block" aria-labelledby="t-undo">
+          <h3 id="t-undo"><span class="sign" data-icon="undo"></span>Undo and restore</h3>
+          <p class="note">Writes ordinary SQL that reverses one transaction. Newer changes win, and it says what it left alone.</p>
+          <p class="now" data-now="undo">&nbsp;</p>
+        </section>
+
+        <section id="b-postgres" class="block big" aria-labelledby="t-postgres">
+          <h2 id="t-postgres"><span class="sign" data-icon="postgres"></span>Postgres</h2>
+          <p class="note">An ordinary Postgres with <code>wal_level=logical</code>. It holds the live town. Every commit is written to its log first, and the change feed reads it from there.</p>
+          <p class="now" data-now="postgres">&nbsp;</p>
+        </section>
+
+        <section id="b-townsfolk" class="block" aria-labelledby="t-townsfolk">
+          <h3 id="t-townsfolk"><span class="sign" data-icon="townsfolk"></span>Townsfolk</h3>
+          <p class="note">A separate program that keeps the town alive with plain SQL. Signed, so the undo bar knows it's ordinary life.</p>
+          <p class="now" data-now="townsfolk">&nbsp;</p>
+        </section>
+
+        <section id="b-you" class="block" aria-labelledby="t-you">
+          <h3 id="t-you"><span class="sign" data-icon="you"></span>You</h3>
+          <p class="note">psql, or the disaster buttons. Anything the townsfolk didn't sign gets the undo bar.</p>
+          <p class="now" data-now="you">&nbsp;</p>
+        </section>
+      </div>
+    </div>
+
+    <div class="how-foot">
+      <ul class="legend" aria-label="What the colours mean">
+        <li><span class="swatch" data-kind="townsfolk"></span>A change by the townsfolk</li>
+        <li><span class="swatch" data-kind="hand"></span>Somebody's doing</li>
+        <li><span class="swatch" data-kind="undo"></span>An undo or a restore</li>
+        <li><span class="swatch" data-kind="rewind"></span>A rewind on the slider</li>
+      </ul>
+      <div id="news" class="news" role="status" data-state="waiting">
+        <p id="news-first">Waiting for changes.</p>
+        <p id="news-then" class="news-then">Connecting to the recorder.</p>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

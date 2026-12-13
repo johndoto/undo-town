@@ -192,7 +192,8 @@ function change(c, r, open) {
   return out;
 }
 
-function icon(r) {
+// icon is a small picture of what a record changed. The architecture page uses it too.
+export function icon(r) {
   const [c, g] = art.canvas(15, 15);
   c.style.width = c.style.height = '30px';
   const first = r.changes?.[0];

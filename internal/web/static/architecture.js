@@ -1,0 +1,318 @@
+// The architecture page: the parts of Undo Town as signs on a patch of grass, joined
+// by roads, with the town's real changes travelling along them. What travels comes
+// from the recorder's live stream (see flow.js). Nothing here is made up or looped.
+import { icon } from './feed.js';
+import { Flow, kindOf, waitingText } from './flow.js';
+import { paint, TILE } from './ground.js';
+import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
+import { clockText } from './timeline.js';
+
+const $ = (id) => document.getElementById(id);
+const P = 2; // screen pixels to one pixel of art, as in the town
+const CELL = TILE * P; // one tile of road, in screen pixels
+const SPEED = 250; // screen pixels a second. The real trip takes milliseconds.
+const COLOURS = { townsfolk: '#ffd977', hand: '#ee6a5f', back: '#8fce6f', undo: '#8fce6f', rewind: '#8fb4e6', note: '#fbf3df' };
+
+drawLogo($('logo'));
+for (const sign of document.querySelectorAll('.sign')) {
+  const art = blockIcon(sign.dataset.icon);
+  const scale = sign.closest('.big, .plaque') ? 3 : 2;
+  art.style.width = `${art.width * scale}px`;
+  art.style.height = `${art.height * scale}px`;
+  sign.append(art);
+}
+
+const diagram = $('diagram');
+const blocks = Object.fromEntries([...diagram.querySelectorAll('[id^="b-"]')].map((b) => [b.id.slice(2), b]));
+const nowLine = (stop, text) => {
+  const p = diagram.querySelector(`[data-now="${stop}"]`);
+  if (p && p.textContent !== text) {
+    p.textContent = text;
+    p.title = text;
+  }
+};
+
+// --- Where things are ---
+
+// Every road runs along the middle of a row or a column of tiles, so that the
+// grass and roads can be painted by the town's own ground painter.
+let roads = {}; // kind -> [{ x, y, stop }], in screen pixels from the diagram's corner
+function layout() {
+  const box = diagram.getBoundingClientRect();
+  const mid = (name) => {
+    const r = blocks[name].getBoundingClientRect();
+    return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
+  };
+  const snap = (v) => (Math.floor(v / CELL) + 0.5) * CELL;
+  const x = (name) => snap(mid(name)[0]);
+  // Three lanes: changes along the top row, rewinds in the middle, undos at the bottom.
+  const [y1, y2, y3] = ['history', 'rewind', 'undo'].map((n) => snap(mid(n)[1]));
+  const at = (stop, y) => ({ x: x(stop), y, stop });
+  const corner = (xv, y) => ({ x: xv, y, stop: null });
+  const toPage = [at('feed', y1), at('history', y1), at('stream', y1), at('page', y1)];
+  roads = {
+    townsfolk: [at('townsfolk', y1), at('postgres', y1), ...toPage],
+    hand: [at('you', y2), at('postgres', y2), corner(x('postgres'), y1), ...toPage],
+    back: [at('postgres', y3), corner(x('postgres'), y1), ...toPage],
+    note: [at('postgres', y1), ...toPage],
+    undo: [at('page', y3), at('undo', y3), at('postgres', y3)],
+    rewind: [at('history', y1), corner(x('history'), y2), at('rewind', y2), at('page', y2)],
+  };
+  paintGround(box.width, box.height);
+  const dots = $('dots');
+  dots.width = Math.round(box.width * devicePixelRatio);
+  dots.height = Math.round(box.height * devicePixelRatio);
+}
+
+function paintGround(width, height) {
+  const cols = Math.ceil(width / CELL);
+  const rows = Math.ceil(height / CELL);
+  const tile = (v) => Math.floor(v / CELL);
+  const paths = new Map();
+  for (const road of Object.values(roads)) {
+    for (let i = 1; i < road.length; i++) {
+      const [a, b] = [road[i - 1], road[i]];
+      for (let tx = Math.min(tile(a.x), tile(b.x)); tx <= Math.max(tile(a.x), tile(b.x)); tx++) {
+        for (let ty = Math.min(tile(a.y), tile(b.y)); ty <= Math.max(tile(a.y), tile(b.y)); ty++) paths.set(`${tx},${ty}`, 'path');
+      }
+    }
+  }
+  // A pond in the quiet corner under the townsfolk, because it's a town.
+  const pond = blocks.you.getBoundingClientRect();
+  const top = tile(pond.bottom - diagram.getBoundingClientRect().top) + 1;
+  const left = tile(pond.left - diagram.getBoundingClientRect().left);
+  const map = Array.from({ length: rows }, (_, ty) =>
+    Array.from({ length: cols }, (_, tx) => (ty >= top && ty < rows - 1 && tx >= left && tx < cols - 1 && !paths.has(`${tx},${ty}`) ? '~' : '.')).join(''));
+  const { ground } = paint(map, paths);
+  const out = $('ground');
+  out.width = ground.width;
+  out.height = ground.height;
+  out.style.width = `${cols * CELL}px`;
+  out.style.height = `${rows * CELL}px`;
+  out.getContext('2d').drawImage(ground, 0, 0);
+}
+
+// --- The dots ---
+
+const sprites = new Map();
+// sprite draws a dot: a coloured tile with a picture of what is travelling.
+function sprite(dot) {
+  const art = dot.kind === 'undo' ? undoIcon() : dot.kind === 'rewind' ? stepIcon(false) : dot.record ? icon(dot.record) : flagIcon();
+  const key = `${dot.kind}|${dot.kind === 'undo' || dot.kind === 'rewind' ? '' : dot.record?.seq}`;
+  if (sprites.has(key)) return sprites.get(key);
+  const [c, g] = canvas(17, 17);
+  g.fillStyle = '#3a2b38';
+  g.fillRect(1, 0, 15, 17);
+  g.fillRect(0, 1, 17, 15);
+  g.fillStyle = COLOURS[dot.kind];
+  g.fillRect(1, 1, 15, 15);
+  g.fillStyle = 'rgb(255 255 255 / .35)';
+  g.fillRect(2, 1, 12, 1);
+  g.drawImage(art, Math.floor((17 - art.width) / 2), Math.ceil((17 - art.height) / 2));
+  if (sprites.size > 300) sprites.clear();
+  sprites.set(key, c);
+  return c;
+}
+
+const moving = []; // { dot, road, length, began, passed }
+// Until something happens, a block shows the numbers that come every second.
+const started = {};
+const flow = new Flow({
+  said(stop, text) {
+    started[stop] = true;
+    nowLine(stop, text);
+  },
+});
+
+function setOff(dot, now) {
+  const road = roads[dot.kind];
+  let length = 0;
+  const marks = road.map((p, i) => (length += i ? Math.abs(p.x - road[i - 1].x) + Math.abs(p.y - road[i - 1].y) : 0));
+  moving.push({ dot, road, marks, length, began: now, passed: -1 });
+  news(dot);
+}
+
+function where({ road, marks }, d) {
+  const i = Math.max(1, marks.findIndex((m) => m >= d));
+  const [a, b] = [road[i - 1], road[i]];
+  const t = Math.min(1, (d - marks[i - 1]) / (marks[i] - marks[i - 1] || 1));
+  return [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t];
+}
+
+const lit = new Map();
+function light(stop, kind) {
+  const b = blocks[stop];
+  if (!b) return;
+  b.dataset.kind = kind;
+  b.classList.add('lit');
+  clearTimeout(lit.get(stop));
+  lit.set(stop, setTimeout(() => b.classList.remove('lit'), 450));
+}
+
+function reached(stop, m) {
+  const { dot } = m;
+  light(stop, dot.kind);
+  if (stop === 'page' && dot.text) nowLine('page', `${dot.kind === 'rewind' ? 'Showed the past' : 'Just now'}: ${dot.text}`);
+  if (stop === 'you' && dot.text) nowLine('you', `Last: ${dot.text}`);
+}
+
+function frame(now) {
+  for (const dot of flow.due(now)) setOff(dot, now);
+  const g = $('dots').getContext('2d');
+  const s = devicePixelRatio;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+  g.imageSmoothingEnabled = false;
+  for (const m of [...moving]) {
+    const d = ((now - m.began) / 1000) * SPEED;
+    // Light up each part as the dot gets there.
+    while (m.passed + 1 < m.road.length && m.marks[m.passed + 1] <= d) {
+      m.passed += 1;
+      if (m.road[m.passed].stop) reached(m.road[m.passed].stop, m);
+    }
+    if (d >= m.length) {
+      moving.splice(moving.indexOf(m), 1);
+      flow.arrived(m.dot, now);
+      continue;
+    }
+    // A short trail, then the dot itself, on the grid of the art.
+    g.fillStyle = COLOURS[m.dot.kind];
+    for (const [back, size] of [[34, 6], [24, 8]]) {
+      if (d < back) continue;
+      const [tx, ty] = where(m, d - back);
+      g.globalAlpha = 0.55;
+      g.fillRect(Math.round((tx - size / 2) / P) * P * s, Math.round((ty - size / 2) / P) * P * s, size * s, size * s);
+    }
+    g.globalAlpha = 1;
+    const [x, y] = where(m, d);
+    const art = sprite(m.dot);
+    const left = Math.round((x - (art.width * P) / 2) / P) * P;
+    const top = Math.round((y - (art.height * P) / 2) / P) * P;
+    g.drawImage(art, left * s, top * s, art.width * P * s, art.height * P * s);
+    const n = m.dot.record?.total ?? 0;
+    if (n > 1) badge(g, `×${n.toLocaleString()}`, (left + art.width * P - 4) * s, (top - 6) * s, s);
+  }
+  requestAnimationFrame(frame);
+}
+
+function badge(g, text, x, y, s) {
+  g.font = `bold ${11 * s}px ui-rounded, "Segoe UI", system-ui, sans-serif`;
+  const w = g.measureText(text).width + 8 * s;
+  g.fillStyle = '#3a2b38';
+  g.fillRect(x, y, w, 15 * s);
+  g.fillStyle = '#fbf3df';
+  g.fillText(text, x + 4 * s, y + 11.5 * s);
+}
+
+// --- Words under the diagram ---
+
+const WHAT = {
+  townsfolk: (t) => [`The townsfolk: ${t}.`, 'Signed by them, so it is ordinary life. From Postgres through the change feed into the history files, and out to every open page.'],
+  hand: (t) => [`Somebody's doing: ${t}.`, 'Not signed by the townsfolk, so the town page offers to undo it, whether it came from a button or from psql.'],
+  back: (t) => [`An undo came back: ${t}.`, 'An undo is an ordinary transaction, so it goes on record like any other change, and can itself be undone.'],
+  undo: (_, dot) => [dot.how === 'restore' ? 'Putting something back as it was.' : `Undo pressed for record ${dot.seq}.`, 'It goes to Postgres as ordinary SQL, in one transaction. Then it comes back through the change feed like any change.'],
+  rewind: (t) => [`The slider looked back${t ? ` to: ${t}` : ''}.`, 'A past moment is rebuilt from a snapshot and the history files. The live database is never asked.'],
+  note: (t) => [`${t}.`, 'The recorder notes this down in the history files too.'],
+};
+let told = null; // the newest dot put into words
+function news(dot) {
+  told = { dot, at: Date.now() };
+  showNews('moving', ...WHAT[dot.kind](dot.text ?? '', dot));
+}
+
+function showNews(state, first, then) {
+  const box = $('news');
+  box.dataset.state = state;
+  if ($('news-first').textContent !== first) $('news-first').textContent = first;
+  if ($('news-then').textContent !== then) $('news-then').textContent = then;
+}
+
+let heard = -Infinity; // when the stream last brought something, by the wall clock
+let connected = false;
+let paused = null;
+setInterval(() => {
+  const state = flow.state(performance.now(), connected);
+  if (state === 'lost') showNews('lost', 'Lost the recorder. Trying again.', 'Nothing can travel until it is back. Is it still running?');
+  else if (state === 'waiting') showNews('waiting', ...waitingText(Date.now() - heard, paused?.paused));
+  else if (told && flow.skipped) $('news-then').textContent = `${flow.skipped.toLocaleString()} more came too fast to draw since this page opened.`;
+}, 250);
+
+// --- The stream ---
+
+function listen() {
+  const stream = new EventSource('/api/events?after=now&diagram=1');
+  stream.addEventListener('record', (e) => {
+    const record = JSON.parse(e.data);
+    heard = Date.now();
+    flow.record(record, performance.now());
+    if (kindOf(record) === 'hand') nowLine('you', `Last: ${record.text}`);
+  });
+  stream.addEventListener('signal', (e) => {
+    heard = Date.now();
+    flow.signal(JSON.parse(e.data), performance.now());
+  });
+  // A change too big for the stream, or a fresh start. Ask the history what it was.
+  stream.addEventListener('reload', async (e) => {
+    const seq = Number(e.data);
+    try {
+      const [record] = await (await fetch(`/api/history?before=${seq + 1}&limit=1`)).json();
+      if (record?.seq === seq) {
+        heard = Date.now();
+        flow.record(record, performance.now());
+      }
+    } catch {
+      // the stream says soon enough if the recorder is gone
+    }
+  });
+  stream.addEventListener('stats', (e) => {
+    connected = true;
+    stats(JSON.parse(e.data));
+  });
+  stream.addEventListener('error', () => {
+    connected = false;
+    setStatus('lost', 'Lost the recorder. Trying again.');
+    if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
+  });
+}
+
+function stats(s) {
+  setStatus(s.state, s.state === 'recording' ? 'Recording' : s.detail || 'Starting');
+  nowLine('postgres', `${s.perSecond >= 100 ? Math.round(s.perSecond).toLocaleString() : s.perSecond.toFixed(1)} changes a second`);
+  nowLine('feed', `Commit to disk: ${millis(s.delayMs)}`);
+  nowLine('history', `${s.records.toLocaleString()} records, ${bytes(s.logBytes + s.snapBytes)}`);
+  nowLine('stream', `${s.watching} ${s.watching === 1 ? 'page' : 'pages'} listening`);
+  if (!started.rewind) nowLine('rewind', s.rewindMs ? `Last rewind took ${millis(s.rewindMs)}` : 'No rewinds yet');
+  if (s.townsfolk) {
+    paused = s.townsfolk;
+    blocks.townsfolk.classList.toggle('paused', paused.paused);
+    nowLine('townsfolk', paused.paused ? `Paused since ${clockText(paused.since)}` : 'Going about their day');
+  }
+}
+
+function setStatus(state, text) {
+  const s = $('status');
+  if (s.dataset.state !== state) s.dataset.state = state;
+  if (s.textContent !== text) s.textContent = text;
+}
+
+function millis(ms) {
+  return ms ? `${ms < 100 ? ms.toFixed(1) : Math.round(ms).toLocaleString()} ms` : '-';
+}
+
+function bytes(n) {
+  const units = ['bytes', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) {
+    n /= 1000;
+    i += 1;
+  }
+  return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
+
+nowLine('undo', 'Nothing undone yet');
+nowLine('you', 'Nothing by hand yet');
+nowLine('page', 'Waiting for the first change');
+layout();
+new ResizeObserver(() => layout()).observe(diagram);
+listen();
+requestAnimationFrame(frame);

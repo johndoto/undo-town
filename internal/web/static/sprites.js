@@ -572,6 +572,135 @@ export const boomIcon = () =>
     { k: INK, o: '#df6f3b', y: '#ffd977', w: '#fffdf4' },
   );
 
+// --- Signs on the architecture page, one for each part ---
+
+const BLOCK_ART = {
+  // The web page: a window with a little house in it.
+  page: [[
+    'kkkkkkkkkkkkkkkk',
+    'krkykgkwwwwwwwwk',
+    'kkkkkkkkkkkkkkkk',
+    'kssssssssssssssk',
+    'ksssssrrrsssssck',
+    'kssssrrrrrsssssk',
+    'ksssrrrrrrrsssck',
+    'kssssmmmmmsssssk',
+    'kggggmdmwmggggtk',
+    'kggggmdmmmgggtttk',
+    'kggggggggggggggk',
+    'kkkkkkkkkkkkkkkk',
+  ], { k: INK, r: '#c4544b', y: '#ffd977', g: '#86b760', w: '#fbf3df', s: '#9fd0e8', c: '#fffdf4', m: '#f2e1bb', d: '#7d4b35', t: '#4a7f43' }],
+  // The recorder: a reel of tape, turning.
+  recorder: [[
+    '..kkkkk..kkkkk..',
+    '.kbbbbbk kbbbbbk',
+    'kbbkkkbbkbbkkkbbk',
+    'kbbkwkbbkbbkwkbbk',
+    'kbbkkkbbkbbkkkbbk',
+    '.kbbbbbkkkbbbbbk',
+    '..kkkkkkkkkkkkk.',
+    '..kpppppppppppk.',
+    '..kkkkkkkkkkkkk.',
+  ], { k: INK, b: '#8d6748', w: '#fbf3df', p: '#dcc9a3' }],
+  // The change feed: a pipe with a drop coming out.
+  feed: [[
+    'kkkk............',
+    'kssk............',
+    'ksskkkkkkkkkk...',
+    'kssssssssssssk..',
+    'kslllllllllllsk.',
+    'kssssssssssssssk',
+    'ksskkkkkkkkkksssk',
+    'kssk........kssk',
+    'kkkk........kkkk',
+    '.............kk.',
+    '............kyyk',
+    '............kyyk',
+    '.............kk.',
+  ], { k: INK, s: '#a99c90', l: '#ddd3c5', y: '#ffd977' }],
+  // The history files: a stack of pages.
+  history: [[
+    '....kkkkkkkkk',
+    '....kwwwwwwwk',
+    '..kkkkkkkkkwk',
+    '..kwwwwwwwkwk',
+    'kkkkkkkkkwkwk',
+    'kwwwwwwwkwkwk',
+    'kwlllllwkwkwk',
+    'kwwwwwwwkwkkk',
+    'kwlllllwkwk..',
+    'kwwwwwwwkkk..',
+    'kwllllwwk....',
+    'kwwwwwwwk....',
+    'kkkkkkkkk....',
+  ], { k: INK, w: '#fbf3df', l: '#c8b88f' }],
+  // The live stream: a little mast, sending.
+  stream: [[
+    '.y...........y.',
+    'y..y.......y..y',
+    'y.y..y...y..y.y',
+    'y.y.y.kkk.y.y.y',
+    'y.y..y.k.y..y.y',
+    'y..y...k...y..y',
+    '.y.....k.....y.',
+    '.......k.......',
+    '......kkk......',
+    '.....kk.kk.....',
+    '....kk...kk....',
+  ], { k: INK, y: '#ee6a5f' }],
+  // Rewind: two arrows going back.
+  rewind: [[
+    '....k.....k..',
+    '...kk....kk..',
+    '..kbk...kbk..',
+    '.kbbkkk.kbbkk',
+    'kbbbbbbkbbbbk',
+    '.kbbkkk.kbbkk',
+    '..kbk...kbk..',
+    '...kk....kk..',
+    '....k.....k..',
+  ], { k: INK, b: '#8fb4e6' }],
+  // Postgres: a database, as a stack of disks. Not anybody's logo.
+  postgres: [[
+    '..kkkkkkkkkk..',
+    '.kllllllllllk.',
+    'kllllllllllllk',
+    'kbllllllllllbk',
+    'kbbkkkkkkkkbbk',
+    'kbbbbbbbbbbbbk',
+    'klbbbbbbbbbblk',
+    'kbllllllllllbk',
+    'kbbkkkkkkkkbbk',
+    'kbbbbbbbbbbbbk',
+    'klbbbbbbbbbblk',
+    'kbllllllllllbk',
+    'kbbbbbbbbbbbbk',
+    '.kbbbbbbbbbbk.',
+    '..kkkkkkkkkk..',
+  ], { k: INK, b: '#4f78b1', l: '#86add7' }],
+  // Somebody at a keyboard: psql, or the disaster buttons.
+  you: [[
+    'kkkkkkkkkkkkkk',
+    'kddddddddddddk',
+    'kdgdddddddddddk',
+    'kddgddddddddddk',
+    'kdgddggggdddddk',
+    'kddddddddddddk',
+    'kkkkkkkkkkkkkk',
+    '.....kkkk.....',
+    '.kkkkkkkkkkkk.',
+    'kwkwkwkwkwkwkwk',
+    'kkkkkkkkkkkkkk.',
+  ], { k: INK, d: '#33273a', g: '#8fce6f', w: '#dcc9a3' }],
+};
+
+// blockIcon draws the sign of one part of the diagram, by the name of its block.
+export function blockIcon(name) {
+  if (name === 'undo') return undoIcon();
+  if (name === 'townsfolk') return person({ id: 3, shirt: 'yellow', hair: 'ginger' }, 0, false);
+  return bitmap(...BLOCK_ART[name]);
+}
+
 // --- The name of the game ---
 
 const LETTERS = {
