@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -192,53 +191,30 @@ func measure(ctx context.Context, log *slog.Logger, args []string) error {
 	// have all of it.
 	phase := func(name string, rate float64, enough func(time.Duration) bool) (Phase, error) {
 		log.Info("writing", "phase", name)
-		var txns, changes, refused atomic.Int64
-		var commitMu sync.Mutex
-		var commits []time.Duration
-		pctx, stop := context.WithCancel(ctx)
-		defer stop()
 		begun := time.Now()
-		go func() {
-			for pctx.Err() == nil {
-				if enough(time.Since(begun)) {
-					stop()
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
-		}()
-		bench.Paced(pctx, ws, rate, func(wr *bench.Writer) {
-			rows, how, _ := wr.Do(pctx, town.Signature)
-			switch how {
-			case bench.Committed, bench.Unsure:
-				txns.Add(1)
-				changes.Add(int64(rows))
-				commitMu.Lock()
-				commits = append(commits, wr.LastCommit)
-				commitMu.Unlock()
-			default:
-				if pctx.Err() == nil {
-					refused.Add(1)
-				}
-			}
+		load := writePhase(ctx, ws, rate, enough, func(ctx context.Context, wr *bench.Writer) (int, bench.Outcome, time.Duration) {
+			rows, how, _ := wr.Do(ctx, town.Signature)
+			return rows, how, wr.LastCommit
 		})
 		// Wait until the recorder has everything the writers committed.
 		for end := time.Now().Add(2 * time.Minute); ; {
 			w.mu.Lock()
-			caught := w.changes >= int(changes.Load())
+			seen := w.changes
 			w.mu.Unlock()
-			if caught {
+			if seen >= load.changes {
 				break
 			}
 			if time.Now().After(end) || ctx.Err() != nil {
-				return Phase{}, fmt.Errorf("the recorder didn't catch up in phase %q", name)
+				return Phase{}, fmt.Errorf("the recorder didn't catch up in phase %q: the writers committed %d changes, it has %d (%d COMMITs got no answer)",
+					name, load.changes, seen, load.unsure)
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
 		delays, n, ch, last := w.take()
-		p := Phase{Name: name, AskedPerSec: rate, Seconds: last.Sub(begun).Seconds(), Txns: n, Changes: ch, Delay: bench.Spread(delays), Commit: bench.Spread(commits)}
+		p := Phase{Name: name, AskedPerSec: rate, Seconds: last.Sub(begun).Seconds(), Txns: n, Changes: ch, Delay: bench.Spread(delays), Commit: bench.Spread(load.commits)}
 		p.TxnsPerSec, p.ChangesPerSec = float64(n)/p.Seconds, float64(ch)/p.Seconds
 		log.Info("phase done", "phase", name, "txns", n, "changes", ch, "changes/s", int(p.ChangesPerSec),
-			"delay p50", p.Delay.P50, "delay p99", p.Delay.P99, "commit p99", p.Commit.P99, "refused", refused.Load())
+			"delay p50", p.Delay.P50, "delay p99", p.Delay.P99, "commit p99", p.Commit.P99, "refused", load.refused, "unanswered", load.unsure)
 		return p, nil
 	}
 
@@ -343,6 +319,60 @@ func measure(ctx context.Context, log *slog.Logger, args []string) error {
 	}
 	fmt.Print(res.markdown())
 	return nil
+}
+
+// phaseLoad is what the writers did in one phase.
+type phaseLoad struct {
+	txns, changes int // committed: the recorder must end up with all of these
+	unsure        int // COMMIT sent and no answer came: they may be there or not
+	refused       int // rolled back, other than because ctx ended
+	commits       []time.Duration
+}
+
+// writePhase has the writers do transactions at rate until enough says the phase
+// is over. Ending the phase only stops new transactions from starting: one that
+// has begun is let finish, so that its COMMIT gets an answer. (Cancelling it would
+// leave the COMMIT unanswered, and then nobody knows whether it happened.) Only
+// ctx ending cuts a transaction short.
+//
+// Transactions whose COMMIT got no answer anyway are counted apart and left out
+// of changes, because the recorder can't be made to wait for something that
+// perhaps never happened.
+func writePhase(ctx context.Context, ws []*bench.Writer, rate float64, enough func(time.Duration) bool,
+	do func(ctx context.Context, w *bench.Writer) (rows int, how bench.Outcome, commit time.Duration)) phaseLoad {
+	var (
+		mu   sync.Mutex
+		load phaseLoad
+	)
+	pctx, stop := context.WithCancel(ctx)
+	defer stop()
+	begun := time.Now()
+	go func() {
+		for pctx.Err() == nil {
+			if enough(time.Since(begun)) {
+				stop()
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	bench.Paced(pctx, ws, rate, func(wr *bench.Writer) {
+		rows, how, commit := do(ctx, wr) // ctx, not pctx: see above
+		mu.Lock()
+		defer mu.Unlock()
+		switch how {
+		case bench.Committed:
+			load.txns++
+			load.changes += rows
+			load.commits = append(load.commits, commit)
+		case bench.Unsure:
+			load.unsure++
+		default:
+			if ctx.Err() == nil {
+				load.refused++
+			}
+		}
+	})
+	return load
 }
 
 // get fetches a page and reads all of it, and says how long that took.
