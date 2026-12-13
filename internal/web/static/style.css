@@ -383,6 +383,7 @@ main {
   color: #fff;
 }
 .disaster.worst .label { font-size: 18px; line-height: 1.15; }
+.disaster.worst { min-width: max-content; } /* its name never touches its edges */
 
 /* --- Numbers under the town --- */
 
@@ -398,6 +399,7 @@ main {
 .numbers dd { font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; min-width: 4.2ch; white-space: nowrap; }
 
 .try { font-size: 13px; color: #cdbccb; flex: 1 1 300px; }
+.try code { white-space: nowrap; } /* a command is copied whole, so it is never broken in two */
 
 code {
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
