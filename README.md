@@ -33,6 +33,11 @@ from source.
 
 Press the big red button. It runs `DELETE FROM buildings;`, for real. Then press Undo, or Ctrl+Z.
 
+![Just after the red button: every house is gone, the people stand on empty plots, and a bar says "Deleted 39 buildings and 12 shops, 66 people lost their homes" beside an Undo button. The list on the right has the same entry, with its own Undo.](docs/oops.png)
+
+If something else on your computer already uses port 8090, Compose stops with "port is already allocated".
+Change the left-hand `8090` under `ports:` in `compose.yaml` to a free port, and open that one instead.
+
 It works just the same for mistakes made elsewhere, because the undo bar listens to the database and
 not to the button. Try some of these while you watch the page:
 
