@@ -309,6 +309,8 @@ export class Story {
     // Whoever has scrolled down is reading, so new changes at the top don't push that away.
     const pushed = known && this.newest > known && top > 40 ? list.scrollHeight - height : 0;
     list.scrollTop = top + pushed;
+    // Back to now from the past, such as after putting something back: the news is at the top.
+    if (!moment && this.here) list.scrollTop = 0;
     if (here && here !== this.here) list.querySelector('.here')?.scrollIntoView({ block: 'nearest' });
     this.here = here;
   }

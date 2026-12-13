@@ -9,8 +9,6 @@ recorder written in Go listens to Postgres's own change feed and stores every co
 update, delete and truncate in plain files. The page shows the town and lists what happened. That
 includes anything you do yourself in `psql`, and all of it can be undone.
 
-This is work in progress. Restoring a row or a table from a past moment isn't built yet.
-
 ## Run it
 
 You need Docker. Then:
@@ -54,6 +52,21 @@ brings you back. You are only looking: the real town carries on in the meantime.
 - If nothing was recorded for three minutes or more, for example because the town was switched off,
   that time is folded up into a narrow torn strip.
 
+### What happened to this
+
+Click anything in town: a house, a person, a tree. The list on the right turns into its story, newest
+first, with the time of each change and the old and new values. Each change has its own **Undo**, which
+takes back only what that change did to this one thing. If the change did more, the entry says so.
+
+Click a time in the story to see the town just after that change. If the thing was different then, a
+**Put it back as it was then** button shows what that would change today. While you look at the past, the
+line under the slider also offers to put a whole table back as it was, with the number of rows that are
+different now.
+
+Both write to the live database, so the undo bar comes up and can take it back again. If something can't
+come back safely, for example because a new house has been built on its plot since, it stays as it is and
+the bar says why.
+
 Add `?hour=21` to the address to see the town at night. Otherwise a day there lasts six minutes.
 
 To stop, run `docker compose down`. The town and its history are still there next time. To start over
@@ -95,6 +108,31 @@ History is never rewritten. An undo is one more change at the end of it, so it c
 carries a note (`pg_logical_emit_message`) saying which record it undid. The townsfolk sign their
 transactions in the same way, which is how the page knows that a new roof colour is ordinary life and not
 a mistake of yours.
+
+## How restoring works
+
+**Finding everything that happened to one row** would mean reading the whole history, so each record
+also gets 64 bits in the index in memory. Each row that the record touched sets one of them, chosen by a
+hash of its table and primary key. A record whose bit isn't set can't have touched the row, which rules
+out most records without reading the disk. The rest are read and checked. If a change gave the row
+another key, the story follows it under its old key.
+
+**Undoing one row of a change** works like undo, but with only the steps for that row. A house that was
+torn down comes back with what went with it in the same transaction, such as its shop and the people who
+lived there. Foreign keys tell which rows those are.
+
+**Putting a row or a table back as it was** is blunter than undo: it replaces newer values on purpose.
+
+1. Rebuild the table as it was just after the chosen record, as the slider does.
+2. Lock the row, or the whole table (`LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE`), so nothing slips in
+   between, and read how it is now.
+3. Work out the differences: rows to take away, rows to change, rows to put back. A table restore also
+   takes away rows that were added since, unless newer rows depend on them.
+4. Write those in one transaction, in an order the foreign keys allow. What the database refuses, such as
+   two houses on one plot, is left out and reported.
+
+Like an undo, a restore carries a note that says what it was, so it shows up in the history, gets a green
+mark on the slider, and can be undone.
 
 ## How rewinding works
 
@@ -145,8 +183,11 @@ docker compose exec recorder undo-town history -last 10 -v
   column or `ALTER TABLE ... RENAME`. At the first change to a row after a table has a new shape, a new
   name or another schema, the recorder stops recording that table, and says so on the page and in its
   log. It doesn't start again by itself, even if you change the table back.
-- **Undo needs the table as it was.** It leaves a table alone if it was dropped, renamed, given other
+- **Undo needs the table as it was.** Undo and restore leave a table alone if it was dropped, renamed, given other
   columns or is no longer recorded, and says so.
+- **Putting back replaces newer values.** Undo keeps what changed since, but putting a row or a table
+  back as it was doesn't, because that is what it is for. The newer values stay in the history, and the
+  restore can be undone.
 - **Undo goes by values.** A row that was changed and then changed back to the same value looks untouched,
   so it is put back too.
 - **Writing the same values again isn't a change.** Postgres sends an `UPDATE` for every row it wrote, also
@@ -166,7 +207,7 @@ docker compose exec recorder undo-town history -last 10 -v
 | --- | --- |
 | `internal/recorder` | Follows the change feed and confirms what is on disk |
 | `internal/history` | The files: records, checksums, snapshots, finding a moment and rebuilding it |
-| `internal/undo` | Takes back one transaction and keeps what came after it |
+| `internal/undo` | Takes back one transaction and keeps what came after it, and puts back a row or a table |
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk and the disasters |
 | `internal/web` | The page, the live stream and `/metrics` for Prometheus |

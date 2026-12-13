@@ -4,6 +4,7 @@
 // typed in psql brings it up just the same.
 import { el } from './feed.js';
 import { undoIcon } from './sprites.js';
+import { clockText } from './timeline.js';
 
 const OFFER = 30_000; // how long it stays. The list keeps the button for good.
 const ANSWER = 12_000;
@@ -90,7 +91,11 @@ export class Oops {
     this.busy = false;
     // A restore may replace newer values, so it can be undone from here as well.
     this.mild = Boolean(record.restores);
-    if (this.mild) this.show('done', this.what, record.left ?? '', OFFER);
+    if (this.mild) {
+      // Say which moment it came from. One row of a change taken back is like an undo.
+      const { time, row } = record.restores;
+      this.show('done', this.what, row ? (record.left ?? '') : sentences(`As it was at ${clockText(time)}`, record.left), OFFER);
+    }
     else this.show('offer', this.what, '', OFFER);
   }
 

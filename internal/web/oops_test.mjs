@@ -19,6 +19,7 @@ class Fake extends EventTarget {
 }
 globalThis.document = { createElement: () => new Fake() };
 const { NOTHING, Oops } = await import('./static/oops.js');
+const { clockText } = await import('./static/timeline.js');
 
 let bar, oops, asked, answer;
 beforeEach(() => {
@@ -115,14 +116,15 @@ test('an undo that failed can be tried again, also after a notice', async () => 
 });
 
 const restored = change(8, 'Put back 3 Fern Road', { restores: { seq: 5, time: 1 }, left: 'Its shop stayed away.' });
+const from = `As it was at ${clockText(1)}. Its shop stayed away.`; // where a restore came from is said
 
 test('a restore can be undone from the bar', async () => {
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: 'Its shop stayed away.' };
   const asking = oops.repair('/api/restore/5?table=buildings&key=3');
   oops.hear(restored); // the stream is often quicker than the answer
-  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+  shows('Put back 3 Fern Road', from, true);
   await asking;
-  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+  shows('Put back 3 Fern Road', from, true);
   oops.button.dispatchEvent(new Event('click'));
   await settle();
   assert.deepEqual(asked, ['/api/restore/5?table=buildings&key=3', '/api/undo/8']);
@@ -133,7 +135,12 @@ test('if the answer comes first, the button follows with the stream', async () =
   await oops.repair('/api/restore/5?table=buildings&key=3');
   shows('Put back 3 Fern Road', '', false);
   oops.hear(restored);
-  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+  shows('Put back 3 Fern Road', from, true);
+});
+
+test('taking back one row of a change says nothing about a moment', () => {
+  oops.hear(change(8, 'Put back 3 Fern Road', { restores: { seq: 5, time: 1, row: true } }));
+  shows('Put back 3 Fern Road', '', true);
 });
 
 test('putting one thing back keeps the offer to undo the disaster', async () => {
