@@ -1,0 +1,76 @@
+# Proof and measurements, apart from the town itself. Each command starts with a
+# fresh database and writes its results to bench/results:
+#
+#   docker compose -f compose.bench.yaml run --rm crash     # kill the recorder, again and again
+#   docker compose -f compose.bench.yaml run --rm measure   # speed, delay, rewind times, disk
+#   docker compose -f compose.bench.yaml down -v
+#
+# CRASH_FOR sets how long the crash test goes on (2m unless set), and
+# BENCH_CHANGES how many changes the measurements record (1000000 unless set).
+name: undo-town-bench
+
+x-runner: &runner
+  image: golang:1.26.12-alpine
+  working_dir: /src
+  environment:
+    DATABASE_URL: postgres://bench:bench@db:5432/bench
+    HISTORY_ROOT: /history
+    MACHINE: ${MACHINE:-Docker on a Windows desktop PC}
+    CGO_ENABLED: "0"
+    GOFLAGS: -buildvcs=false
+  volumes:
+    - .:/src:ro
+    - ./bench/results:/out
+    - gocache:/root/.cache
+    - gomod:/go
+    - history:/history
+  depends_on:
+    db:
+      condition: service_healthy
+  mem_limit: 1g
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_slot_wal_keep_size=1GB
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - shared_buffers=128MB
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench # only reachable from inside this Compose network
+      POSTGRES_DB: bench
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bench"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    mem_limit: 768m
+
+  # Starts the real recorder program as a child, kills it with SIGKILL at random
+  # moments while eight connections write, and checks the history afterwards.
+  crash:
+    <<: *runner
+    command:
+      - sh
+      - -c
+      - go build -o /tmp/undo-town ./cmd/undo-town && go run ./cmd/bench crash -recorder /tmp/undo-town -for ${CRASH_FOR:-2m} -out /out
+
+  # Records a million changes and measures on the way.
+  measure:
+    <<: *runner
+    command: ["go", "run", "./cmd/bench", "measure", "-changes", "${BENCH_CHANGES:-1000000}", "-out", "/out"]
+
+volumes:
+  db:
+  history:
+  gocache:
+  gomod:

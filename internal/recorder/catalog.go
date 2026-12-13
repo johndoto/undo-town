@@ -149,6 +149,37 @@ func copyTables(ctx context.Context, conn *pgx.Conn, snapshot string, st *histor
 	return tx.QueryRow(ctx, "SELECT now()").Scan(&st.Time)
 }
 
+// CopyNow reads every recorded table as it is right now, all at one moment, in
+// the same form as the history. Checks use it to compare the history with the
+// real thing.
+func CopyNow(ctx context.Context, url string) (*history.State, error) {
+	conn, err := connect(ctx, url, "undo-town check", false)
+	if err != nil {
+		return nil, err
+	}
+	defer hangUp(conn)
+	tables, _, err := FindTables(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	other, err := connect(ctx, url, "undo-town check", false)
+	if err != nil {
+		return nil, err
+	}
+	defer hangUp(other)
+	tx, err := other.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var snapshot string
+	if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
+		return nil, err
+	}
+	st := history.NewState("", tables)
+	return st, copyTables(ctx, conn, snapshot, st)
+}
+
 // Connect opens an ordinary connection on which values look exactly like the ones
 // in the history. The name is what Postgres shows in pg_stat_activity.
 func Connect(ctx context.Context, url, name string) (*pgx.Conn, error) {
