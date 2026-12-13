@@ -50,7 +50,10 @@ export class Folk {
     };
     const { roads } = this.town;
     const door = this.doorOf(row.home_id);
-    if (quiet && door && Math.random() < 0.4) {
+    // While the townsfolk are paused nobody can walk in from the edge of town, so people
+    // who come back (an Undo, say) are placed the way a freshly opened page places them.
+    const placed = quiet || this.still;
+    if (placed && door && Math.random() < 0.4) {
       p.state = 'home';
       p.until = now + rand(1000, 30000);
       p.tile = door;
@@ -58,9 +61,9 @@ export class Folk {
       // Newcomers come in over the main roads. When the page opens, people are anywhere.
       const gates = ['0,5', '39,5', '0,21', '39,21'].filter((t) => roads.has(t));
       const streets = [...roads.keys()].filter((t) => this.walkable(t));
-      p.tile = (quiet || !gates.length ? any(streets) : any(gates)) ?? door ?? '18,14';
+      p.tile = (placed || !gates.length ? any(streets) : any(gates)) ?? door ?? '18,14';
       p.until = now + rand(0, 4000);
-      if (!quiet) this.walkTo(p, door, 'home');
+      if (!placed) this.walkTo(p, door, 'home');
     }
     [p.x, p.y] = this.spot(p, p.tile);
     return p;
