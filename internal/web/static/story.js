@@ -23,8 +23,16 @@ export function where(changes, seq, complete) {
   return complete ? 'not yet' : 'unknown';
 }
 
-const value = (v) => (v === null || v === undefined ? 'NULL' : v === '' ? "''" : v);
+const value = (v) => (v === null || v === undefined ? 'NULL' : v === '' ? "''" : readable(v));
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '');
+
+// readable shortens a timestamp as Postgres writes it to the minute, so that
+// "2011-03-17 16:14:29.187802+00" reads "2011-03-17 16:14 UTC". Anything else stays.
+export function readable(v) {
+  const m = /^(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d(?:\.\d+)?([+-]\d\d(?::\d\d)?)?$/.exec(v);
+  if (!m) return v;
+  return m[2] === undefined ? m[1] : `${m[1]} ${m[2] === '+00' ? 'UTC' : m[2]}`;
+}
 
 // shown writes one value, with a dab of paint if it's a colour and a name if it is
 // the number of a building.
@@ -38,6 +46,7 @@ function shown(col, v, nameOf) {
     out.append(dab);
   }
   out.append(name ? `${name} (${v})` : value(v));
+  if (typeof v === 'string' && readable(v) !== v) out.title = v; // the whole value, when pointed at
   return out;
 }
 

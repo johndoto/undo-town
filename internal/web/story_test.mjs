@@ -52,3 +52,14 @@ test('where the slider is among the changes', () => {
   assert.equal(where(changes, 1, false), 'unknown', 'there is more to load');
   assert.equal(where([], 1, true), 'not yet');
 });
+
+test('a timestamp is shown to the minute, and in full when pointed at', async () => {
+  const { readable } = await import('./static/story.js');
+  assert.equal(readable('2011-03-17 16:14:29.187802+00'), '2011-03-17 16:14 UTC');
+  assert.equal(readable('2011-03-17 16:14:29+02'), '2011-03-17 16:14 +02');
+  assert.equal(readable('2011-03-17 16:14:29.5+05:30'), '2011-03-17 16:14 +05:30');
+  assert.equal(readable('2011-03-17 16:14:29'), '2011-03-17 16:14');
+  assert.equal(readable('2011-03-17'), '2011-03-17', 'a date alone stays');
+  assert.equal(readable('12 Fern Road'), '12 Fern Road');
+  assert.equal(readable('2011-03-17 16:14:29 and more'), '2011-03-17 16:14:29 and more', 'only a whole timestamp');
+});
