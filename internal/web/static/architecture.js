@@ -2,7 +2,7 @@
 // by roads, with the town's real changes travelling along them. What travels comes
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
 import { icon } from './feed.js';
-import { Flow, kindOf, waitingText } from './flow.js';
+import { Flow, fitScale, kindOf, waitingText } from './flow.js';
 import { paint, TILE } from './ground.js';
 import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
 import { clockText } from './timeline.js';
@@ -37,11 +37,13 @@ const nowLine = (stop, text) => {
 // Every road runs along the middle of a row or a column of tiles, so that the
 // grass and roads can be painted by the town's own ground painter.
 let roads = {}; // kind -> [{ x, y, stop }], in screen pixels from the diagram's corner
+// Everything is measured in the diagram's own pixels (offsets, not the screen), so
+// the roads stay put when fit() shrinks the whole diagram for a narrow window.
 function layout() {
-  const box = diagram.getBoundingClientRect();
+  const box = { width: diagram.clientWidth, height: diagram.clientHeight };
   const mid = (name) => {
-    const r = blocks[name].getBoundingClientRect();
-    return [r.left - box.left + r.width / 2, r.top - box.top + r.height / 2];
+    const b = blocks[name];
+    return [b.offsetLeft + b.offsetWidth / 2, b.offsetTop + b.offsetHeight / 2];
   };
   const snap = (v) => (Math.floor(v / CELL) + 0.5) * CELL;
   const x = (name) => snap(mid(name)[0]);
@@ -78,17 +80,18 @@ function paintGround(width, height) {
     }
   }
   // A pond in the quiet corner under the townsfolk, because it's a town.
-  const pond = blocks.you.getBoundingClientRect();
-  const top = tile(pond.bottom - diagram.getBoundingClientRect().top) + 1;
-  const left = tile(pond.left - diagram.getBoundingClientRect().left);
+  const pond = blocks.you;
+  const top = tile(pond.offsetTop + pond.offsetHeight) + 1;
+  const left = tile(pond.offsetLeft);
   const map = Array.from({ length: rows }, (_, ty) =>
     Array.from({ length: cols }, (_, tx) => (ty >= top && ty < rows - 1 && tx >= left && tx < cols - 1 && !paths.has(`${tx},${ty}`) ? '~' : '.')).join(''));
   const { ground } = paint(map, paths);
+  // Cut to the frame: whole tiles would stick out and cover its right and bottom edges.
   const out = $('ground');
-  out.width = ground.width;
-  out.height = ground.height;
-  out.style.width = `${cols * CELL}px`;
-  out.style.height = `${rows * CELL}px`;
+  out.width = Math.min(ground.width, Math.floor(width / P));
+  out.height = Math.min(ground.height, Math.floor(height / P));
+  out.style.width = `${out.width * P}px`;
+  out.style.height = `${out.height * P}px`;
   out.getContext('2d').drawImage(ground, 0, 0);
 }
 
@@ -312,7 +315,22 @@ function bytes(n) {
 nowLine('undo', 'Nothing undone yet');
 nowLine('you', 'Nothing by hand yet');
 nowLine('page', 'Waiting for the first change');
+// A window too narrow for the diagram shrinks it (down to half) rather than hiding
+// Postgres and the townsfolk off to the side.
+const scroller = diagram.parentElement;
+function fit() {
+  const pad = getComputedStyle(scroller);
+  const room = scroller.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+  const s = fitScale(room, parseFloat(getComputedStyle(diagram).minWidth));
+  diagram.style.transform = s < 1 ? `scale(${s})` : '';
+  diagram.style.marginBottom = s < 1 ? `${-Math.floor(diagram.offsetHeight * (1 - s))}px` : '';
+}
 layout();
-new ResizeObserver(() => layout()).observe(diagram);
+fit();
+new ResizeObserver(() => {
+  layout();
+  fit();
+}).observe(diagram);
+new ResizeObserver(() => fit()).observe(scroller);
 listen();
 requestAnimationFrame(frame);

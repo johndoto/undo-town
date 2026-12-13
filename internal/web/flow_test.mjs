@@ -1,7 +1,7 @@
 // Tests of what travels the architecture page's diagram: node --test "internal/web/*_test.mjs"
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Flow, GAP, QUEUE, QUIET, ROUTES, kindOf, waitingText } from './static/flow.js';
+import { Flow, GAP, QUEUE, QUIET, ROUTES, fitScale, kindOf, waitingText } from './static/flow.js';
 
 const change = (seq, more = {}) => ({ seq, kind: 'change', text: `change ${seq}`, time: 0, total: 1, ...more });
 
@@ -116,4 +116,13 @@ test('the undo block tells how it went only once the dot has reached Postgres', 
   assert.deepEqual(said, [['undo', 'Taking back record 7']], 'the answer came before the dot got there');
   run(flow, 0, 3000, 2000);
   assert.deepEqual(said.at(-1), ['undo', 'Put back 40 buildings']);
+});
+
+test('the diagram shrinks to fit a narrow window instead of hiding Postgres off to the side', () => {
+  assert.equal(fitScale(1300, 1100), 1, 'room enough: full size');
+  assert.equal(fitScale(1100, 1100), 1);
+  assert.equal(fitScale(880, 1100), 0.8, 'a little short: shrinks to fit exactly');
+  assert.equal(fitScale(605, 1100), 0.55, 'a phone: still the whole diagram, to be zoomed by hand');
+  assert.equal(fitScale(300, 1100), 0.5, 'never smaller than half; below that it scrolls');
+  assert.equal(fitScale(0, 1100), 1, 'not laid out yet: leave it alone');
 });

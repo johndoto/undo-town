@@ -166,3 +166,11 @@ export function waitingText(quietFor, paused) {
     : 'The townsfolk are quiet for a moment. Anything you change, on the town page or in psql, shows up here.';
   return [first, then];
 }
+
+// fitScale says how much to shrink a diagram that needs natural pixels to fit into
+// available ones: not at all if it fits, never below half (smaller can't be read even
+// when zoomed by hand, so it scrolls instead), and not at all before there is a size.
+export function fitScale(available, natural) {
+  if (!(available > 0) || available >= natural) return 1;
+  return Math.max(0.5, Math.floor((available / natural) * 1000) / 1000);
+}

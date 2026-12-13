@@ -41,6 +41,7 @@ main.how {
   min-width: 1100px;
   max-width: 1500px;
   margin: 0 auto;
+  transform-origin: 0 0; /* fit() in architecture.js shrinks it for a narrow window */
   display: grid;
   grid-template-columns: minmax(0, .95fr) repeat(3, minmax(0, 1.12fr)) minmax(0, .95fr) minmax(0, .95fr);
   grid-template-areas:
@@ -211,3 +212,9 @@ main.how {
 .news[data-state="waiting"] #news-first { color: #bcd4f2; }
 .news[data-state="lost"] { border-left-color: #ee6a5f; }
 
+
+/* A narrow window: the legend above the news, and the news in full. */
+@media (max-width: 760px) {
+  .how-foot { flex-direction: column; gap: 10px; }
+  .news p { white-space: normal; }
+}
