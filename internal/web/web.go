@@ -37,13 +37,16 @@ type Server struct {
 	undo  *undo.Undoer
 	folk  *townsfolk // the pause button
 
+	signals  *signals     // requests on their way, for the architecture page
+	watching atomic.Int64 // live streams open right now
+
 	rewinding  sync.Mutex // one at a time, because each builds a copy of every table
 	rewinds    atomic.Int64
 	lastRewind atomic.Int64 // how long it took, in nanoseconds
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL)}
+	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals()}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -53,6 +56,10 @@ func (s *Server) Handler() http.Handler {
 	}
 	page := http.NewServeMux()
 	page.Handle("GET /", http.FileServerFS(files))
+	// How it all fits together, with the town's real changes travelling the diagram.
+	page.HandleFunc("GET /architecture", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, files, "architecture.html")
+	})
 	page.HandleFunc("GET /town.map", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprint(w, town.Map)
@@ -338,6 +345,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	look := s.lookup(seq)
 	look.Building = func(id string) string { return nameIn(st, id) } // as it was called then
 	out.Last = &jsonRecord{Seq: seq, Kind: last.Kind.String(), Time: last.Time.UnixMilli(), Text: describe.Text(last, look)}
+	s.signals.send(jsonSignal{Kind: "rewind", Seq: seq, Done: true, Text: out.Last.Text})
 	writeJSON(w, out)
 }
 
@@ -537,6 +545,7 @@ type jsonStats struct {
 	Gap       *jsonRecord       `json:"gap,omitempty"`
 	Mismatch  string            `json:"mismatch,omitempty"`
 	Townsfolk *jsonTownsfolk    `json:"townsfolk,omitempty"` // missing if the database can't be asked
+	Watching  int64             `json:"watching"`            // live streams open, this one included
 }
 
 func (s *Server) stats() jsonStats {
@@ -544,7 +553,7 @@ func (s *Server) stats() jsonStats {
 	counts, rate := s.rec.Meter().Read(time.Now())
 	out := jsonStats{State: status.State, Detail: status.Detail, Records: disk.Records, PerSecond: rate,
 		DelayMs: float64(counts.Delay.Microseconds()) / 1000, RewindMs: float64(s.lastRewind.Load()) / 1e6, LogBytes: disk.LogBytes, SnapBytes: disk.SnapBytes,
-		Segments: disk.Segments, Snapshots: disk.Snapshots, Stopped: map[string]string{}}
+		Segments: disk.Segments, Snapshots: disk.Snapshots, Stopped: map[string]string{}, Watching: s.watching.Load()}
 	s.store.View(func(st *history.State) {
 		for name, t := range st.Tables {
 			if t.Stopped != "" {
@@ -576,8 +585,25 @@ const (
 //
 // There is no queue per visitor. Each stream remembers its place and reads on from
 // the store, so a slow one costs nothing and can't hold up the recorder.
+//
+// The architecture page asks with ?after=now&diagram=1: it starts at the newest
+// record, needs only the first few rows of each, and also gets the signals (see
+// signals.go) about requests that are on their way to Postgres.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.FormValue("after"), 10, 64)
+	if r.FormValue("after") == "now" {
+		after = s.store.Last()
+	}
+	diagram := r.FormValue("diagram") != ""
+	rows := maxChanges
+	var heard uint64           // signals sent so far
+	var signal <-chan struct{} // closes at the next one. Left nil without diagram, so it never fires.
+	if diagram {
+		rows = 3
+		_, heard, signal = s.signals.since(^uint64(0))
+	}
+	s.watching.Add(1)
+	defer s.watching.Add(-1)
 	if id, err := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64); err == nil {
 		after = id // the browser reconnected by itself
 	}
@@ -603,6 +629,16 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	for {
 		changed := s.store.Changed() // before looking, so that nothing slips by
 		last := s.store.Last()
+		// Signals go first: an undo leaves before its record can come back.
+		if diagram {
+			var list []jsonSignal
+			list, heard, signal = s.signals.since(heard)
+			for _, sig := range list {
+				if send("signal", 0, sig) != nil {
+					return
+				}
+			}
+		}
 		if after > last || last-after > maxBehind {
 			after = last
 			if send("reload", after, after) != nil {
@@ -617,7 +653,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			case len(rec.Changes) > maxChanges || rec.Kind == history.Start:
 				return send("reload", rec.Seq, rec.Seq)
 			}
-			return send("record", rec.Seq, s.describe(rec, s.lookup(rec.Seq), maxChanges))
+			return send("record", rec.Seq, s.describe(rec, s.lookup(rec.Seq), rows))
 		})
 		if err != nil || out.Flush() != nil {
 			return
@@ -626,6 +662,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-changed:
+		case <-signal:
 		case <-tick.C:
 			if send("stats", 0, s.stats()) != nil {
 				return

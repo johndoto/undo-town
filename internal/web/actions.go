@@ -29,7 +29,7 @@ type jsonRepair struct {
 //	POST /api/undo/123
 //	POST /api/undo/123?table=buildings&key=7
 func (s *Server) takeBack(w http.ResponseWriter, r *http.Request) {
-	s.repairWith(w, r, "It's all there already.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
+	s.repairWith(w, r, "undo", "It's all there already.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
 		if table != "" {
 			return s.undo.UndoRow(ctx, seq, table, key)
 		}
@@ -42,7 +42,7 @@ func (s *Server) takeBack(w http.ResponseWriter, r *http.Request) {
 //	POST /api/restore/123?table=buildings&key=7
 //	POST /api/restore/123?table=buildings
 func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
-	s.repairWith(w, r, "It's still just as it was then.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
+	s.repairWith(w, r, "restore", "It's still just as it was then.", func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error) {
 		if len(key) > 0 {
 			return s.undo.RestoreRow(ctx, seq, table, key)
 		}
@@ -50,7 +50,8 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, already string, do func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error)) {
+// kind names the request in the signals to the architecture page: "undo" or "restore".
+func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, kind, already string, do func(ctx context.Context, seq uint64, table string, key []string) (*undo.Result, error)) {
 	q := r.URL.Query()
 	table, key := q.Get("table"), q["key"]
 	seq, err := strconv.ParseUint(r.PathValue("seq"), 10, 64)
@@ -58,12 +59,18 @@ func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, already stri
 		http.Error(w, "What should be put back?", http.StatusBadRequest)
 		return
 	}
+	// The diagram sends a dot from the page towards Postgres now, and says how it
+	// went once it's over.
+	s.signals.send(jsonSignal{Kind: kind, Seq: seq})
+	done := jsonSignal{Kind: kind, Seq: seq, Done: true, Text: "That didn't work."}
+	defer func() { s.signals.send(done) }()
 	// Closing the page halfway is no reason to stop, so this has its own clock.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
 	res, err := do(ctx, seq, table, key)
 	var problem undo.Problem
 	if errors.As(err, &problem) {
+		done.Text = problem.Error()
 		http.Error(w, problem.Error(), http.StatusConflict)
 		return
 	}
@@ -82,6 +89,7 @@ func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, already stri
 	default:
 		out.Text = "Nothing to put back. " + already
 	}
+	done.Changed, done.Text = out.Changed, out.Text
 	s.log.Info("put back", "request", r.URL.Path, "table", table, "key", key, "rows", len(res.Changes), "left alone", len(res.Left))
 	writeJSON(w, out)
 }
