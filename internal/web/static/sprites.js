@@ -67,6 +67,17 @@ function ramp(table, name) {
   return mixed.get(name);
 }
 
+// colourOf gives the main colour behind a name in the database, or undefined for a
+// column that isn't a colour.
+export function colourOf(column, name) {
+  if (!name) return undefined;
+  if (column === 'roof') return ramp(ROOFS, name)[1];
+  if (column === 'walls') return ramp(WALLS, name)[1];
+  if (column === 'shirt') return ramp({}, SHIRTS[name] ?? name)[1];
+  if (column === 'hair') return ramp({}, HAIRS[name] ?? name)[1];
+  return undefined;
+}
+
 const px = (g, color, x, y, w = 1, h = 1) => {
   g.fillStyle = color;
   g.fillRect(Math.round(x), Math.round(y), w, h);

@@ -31,6 +31,11 @@ export class Rewind {
     return this.ask({ query: `seq=${from}&step=${by}`, by });
   }
 
+  // goto goes to the moment just after a record.
+  goto(seq) {
+    return this.ask({ query: `seq=${seq}&step=0` });
+  }
+
   live() {
     this.next = null;
     this.turn = {}; // an answer that is still on its way has come too late

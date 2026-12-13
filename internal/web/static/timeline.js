@@ -158,7 +158,7 @@ export class Timeline {
       else bars.push([start, r.total]);
     } else {
       this.words.set(r.seq, r.text);
-      marks.push({ seq: r.seq, time: r.time, rows: r.total, kind: r.undoes ? 'undo' : 'hand' });
+      marks.push({ seq: r.seq, time: r.time, rows: r.total, kind: r.undoes || r.restores ? 'undo' : 'hand' });
       this.draw();
     }
   }

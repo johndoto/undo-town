@@ -41,7 +41,7 @@
         <div id="disasters" class="disasters" role="group" aria-label="Disasters. Each one really happens, and each can be undone."></div>
         <div id="past" class="past" inert>
           <p><b id="past-when"></b> <span id="past-what"></span></p>
-          <p class="past-calm">You are only looking. The real town carries on, and its database isn't touched.</p>
+          <div id="past-tables" class="past-tables"></div>
         </div>
       </div>
       <div class="strip">
@@ -66,7 +66,24 @@
       </div>
     </section>
 
-    <section class="diary" aria-labelledby="diary-title">
+    <section id="story" class="diary story" aria-labelledby="story-title" hidden>
+      <div class="diary-head">
+        <h2 id="story-title">What happened to this</h2>
+        <button type="button" class="story-back" title="Back to everything (Esc)">Close</button>
+      </div>
+      <div class="story-top">
+        <canvas class="portrait" width="84" height="66" aria-hidden="true"></canvas>
+        <div>
+          <p class="story-name"></p>
+          <div class="facts"></div>
+        </div>
+      </div>
+      <div class="story-then" hidden></div>
+      <ol class="story-list" tabindex="0" aria-label="Every change to it, newest first"></ol>
+      <p class="diary-foot">Click a time to see the town back then, and to put this back as it was.</p>
+    </section>
+
+    <section id="diary" class="diary" aria-labelledby="diary-title">
       <div class="diary-head">
         <h2 id="diary-title">What happened</h2>
         <div class="filter" role="group" aria-label="Which changes to list">

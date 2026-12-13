@@ -3,6 +3,31 @@
 // keyOf says what identifies a row. Roads have no id, only a place.
 export const keyOf = (table, row) => (table === 'roads' ? `${row.x},${row.y}` : row.id);
 
+// rowQuery names a row in a request.
+export function rowQuery(table, row) {
+  const key = table === 'roads' ? [row.x, row.y] : [row.id];
+  return new URLSearchParams([['table', table], ...key.map((k) => ['key', k])]).toString();
+}
+
+// touches tells whether a record may have changed a row.
+export function touches(record, table, row) {
+  const key = keyOf(table, row);
+  return (record.changes ?? []).some((c) => c.table === table && (c.op === 'truncate' || (c.old && keyOf(table, c.old) === key) || (c.new && keyOf(table, c.new) === key)));
+}
+
+export const columnsThatDiffer = (a, b) => Object.keys(a).filter((col) => a[col] !== b[col]);
+
+// rowsThatDiffer counts the rows that putting a table back would change.
+export function rowsThatDiffer(then = new Map(), now = new Map()) {
+  let n = 0;
+  for (const [key, row] of then) {
+    const other = now.get(key);
+    if (!other || columnsThatDiffer(row, other).length) n += 1;
+  }
+  for (const key of now.keys()) if (!then.has(key)) n += 1;
+  return n;
+}
+
 // tablesOf turns an answer of /api/state into { name: Map(key -> row) }.
 export const tablesOf = (state) => Object.fromEntries(Object.entries(state.tables).map(([name, t]) => [name, new Map(t.rows.map((r) => [keyOf(name, r), r]))]));
 

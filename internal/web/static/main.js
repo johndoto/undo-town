@@ -1,9 +1,10 @@
-import { applyRecord, connect, tablesOf } from './data.js';
+import { applyRecord, connect, rowsThatDiffer, tablesOf } from './data.js';
 import { el, Feed } from './feed.js';
 import { NOTHING, Oops, strike } from './oops.js';
 import { Rewind } from './rewind.js';
 import { atHour, Scene } from './scene.js';
 import { drawLogo, stepIcon } from './sprites.js';
+import { Story } from './story.js';
 import { agoText, clockText, Timeline } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +16,7 @@ const hour = new URLSearchParams(location.search).get('hour');
 scene.clock = () => (hour !== null ? atHour(Number(hour) || 0) : (rewind.past?.time ?? Date.now()));
 // Undoing happens in the live town, so that is where to watch it.
 const oops = new Oops($('oops'), () => rewind.live());
-const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text) });
+const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text), open: openStory });
 let tables = {}; // the live town, also while looking at the past
 let inView = tables; // the town in the picture
 let newest = 0; // the last record we have heard of
@@ -30,6 +31,7 @@ connect({
       scene.show(tables, !opened || document.hidden);
       await feed.reset();
     }
+    story.refresh();
     opened ||= seq > 0;
     $('waiting').hidden = seq > 0;
     timeline.refresh();
@@ -43,11 +45,44 @@ connect({
     applyRecord(tables, record, (t, row) => elsewhere || scene.put(t, row, quiet), (t, row) => elsewhere || scene.drop(t, row, quiet));
     timeline.add(record);
     feed.add(record);
+    story.hear(record);
     for (const m of record.marks ?? []) feed.mark(m.seq, m.undone);
     oops.hear(record);
   },
   stats: showStats,
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
+});
+
+// --- What happened to this ---
+
+const story = new Story($('story'), {
+  tables: () => tables,
+  view: () => inView,
+  moment: () => (rewind.past?.seq ? rewind.past : null),
+  select(table, row) {
+    // A shop is marked at its building.
+    if (!table) scene.selected = null;
+    else scene.selected = table === 'shops' ? { table: 'buildings', id: row.building_id } : { table, id: row.id, home: row.home_id };
+  },
+  go: (seq) => rewind.goto(seq),
+  // If this row is all that the change was about, then it's the same as undoing it.
+  undo: (c, query) => (c.others ? oops.repair(`/api/undo/${c.seq}?${query}`) : oops.undo(c.seq, c.text)),
+  restore: (seq, query) => oops.repair(`/api/restore/${seq}?${query}`),
+  closed() {
+    $('story').hidden = true;
+    $('diary').hidden = false;
+  },
+});
+
+function openStory(table, row) {
+  $('story').hidden = false;
+  $('diary').hidden = true;
+  story.show(table, row);
+  $('story').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // it's below the town in a narrow window
+}
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented) story.close();
 });
 
 // --- Rewind ---
@@ -57,6 +92,7 @@ const rewind = new Rewind({
     inView = past;
     scene.show(inView, quiet);
     look(moment);
+    story.draw();
     // The list follows as soon as the slider rests.
     clearTimeout(settle);
     settle = setTimeout(() => feed.rewind(moment.seq), 160);
@@ -66,6 +102,7 @@ const rewind = new Rewind({
     inView = tables;
     scene.show(inView, document.hidden, true);
     look(null);
+    story.draw();
     feed.rewind(0);
     timeline.refresh();
   },
@@ -82,6 +119,26 @@ const timeline = new Timeline($('timeline'), {
   step: (by) => rewind.step(by, newest),
   live: () => rewind.live(),
 });
+
+// offerTables has a button for every table that is different now, to put it back as it
+// was at the moment in view.
+const NAMES = { buildings: 'Buildings', shops: 'Shops', people: 'People', trees: 'Trees', roads: 'Roads' };
+let offered = '';
+function offerTables(moment) {
+  if (!moment.seq) return; // the first answer is still on its way
+  const rows = Object.keys(NAMES).map((name) => [name, rowsThatDiffer(inView[name], tables[name])]).filter(([, n]) => n > 0);
+  const now = JSON.stringify([moment.seq, rows]);
+  if (now === offered) return; // a button must hold still to be clicked
+  offered = now;
+  const buttons = rows.map(([name, n]) => {
+    const title = `${n === 1 ? 'One row is' : `${n.toLocaleString()} rows are`} different now. This puts the whole table back as it was then, in the live database. You can undo it.`;
+    const b = el('button', { type: 'button', title }, `${NAMES[name]} `, el('span', { textContent: n.toLocaleString() }));
+    b.addEventListener('click', () => oops.repair(`/api/restore/${moment.seq}?table=${name}`));
+    return b;
+  });
+  const text = rows.length ? 'You are only looking. Or put a whole table back:' : 'You are only looking. Nothing has changed since.';
+  $('past-tables').replaceChildren(el('span', { textContent: text }), ...buttons);
+}
 
 // look dresses the page for the past, or for now if there is no moment.
 function look(moment) {
@@ -100,6 +157,7 @@ function look(moment) {
   $('past-when').textContent = `${clockText(moment.time, now)}, ${agoText(now - moment.time)}.`;
   if (moment.problem) $('past-what').textContent = moment.problem;
   else if (moment.text) $('past-what').textContent = `Last thing that had happened: ${moment.text}.`;
+  offerTables(moment);
 }
 look(null);
 setInterval(() => rewind.past && look(rewind.past), 1000);
@@ -214,6 +272,10 @@ function showNotices(list) {
 const tip = $('tip');
 let pointer = null;
 $('town').addEventListener('pointermove', (e) => (pointer = [e.offsetX, e.offsetY]));
+$('town').addEventListener('click', (e) => {
+  const found = scene.at(e.offsetX, e.offsetY);
+  if (found) openStory(found.table, found.row);
+});
 $('town').addEventListener('pointerleave', () => {
   pointer = null;
   tip.hidden = true;
@@ -225,11 +287,12 @@ setInterval(() => {
   const found = scene.at(...pointer);
   const lines = found && describe(found.table, found.row);
   tip.hidden = !lines;
+  $('town').style.cursor = lines ? 'pointer' : '';
   if (!lines) return;
   const text = lines.join('\n');
   if (tip.dataset.text !== text) {
     tip.dataset.text = text;
-    tip.replaceChildren(el('b', { textContent: lines[0] }), ...lines.slice(1).map((l) => el('div', { textContent: l })));
+    tip.replaceChildren(el('b', { textContent: lines[0] }), ...lines.slice(1).map((l) => el('div', { textContent: l })), el('div', { className: 'tip-more', textContent: 'Click to see what happened to it' }));
   }
   const { clientWidth: w, clientHeight: h } = $('town');
   tip.style.left = `${Math.min(pointer[0] + 14, w - tip.offsetWidth - 4)}px`;

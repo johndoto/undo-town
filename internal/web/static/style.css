@@ -122,6 +122,7 @@ main {
 }
 
 .tip b { display: block; }
+.tip-more { margin-top: 3px; color: var(--soft); font-size: 13px; }
 
 /* --- Notices: things that must not be missed --- */
 
@@ -334,7 +335,22 @@ main {
 }
 .past p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .past b { color: var(--gold); font-variant-numeric: tabular-nums; }
-.past-calm { font-size: 14px; color: #dccfda; }
+
+.past-tables { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 14px; color: #dccfda; white-space: nowrap; }
+.past-tables > span { overflow: hidden; text-overflow: ellipsis; margin-right: 4px; }
+.past-tables button {
+  flex: none;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  padding: 1px 9px 2px;
+  cursor: pointer;
+}
+.past-tables button:hover { background: #ffe6a3; }
+.past-tables button span { font-weight: 400; font-variant-numeric: tabular-nums; }
 
 /* --- Disasters --- */
 
@@ -520,6 +536,92 @@ h2 { font-size: 17px; }
 .details .where { color: var(--soft); margin-top: 6px; }
 
 .empty { padding: 24px 16px; color: var(--soft); }
+
+.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #8a4a1c;
+  text-align: left;
+  text-decoration: underline 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link:hover { color: var(--red); }
+
+/* --- What happened to this --- */
+
+.diary[hidden], .story-then[hidden] { display: none; }
+
+.story-back {
+  border: 2px solid var(--wood);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 2px 12px;
+  cursor: pointer;
+}
+.story-back:hover { background: var(--paper-2); }
+
+.story-top { display: flex; gap: 14px; align-items: center; padding: 12px 14px; border-bottom: 2px solid var(--line); }
+.story-top > div { min-width: 0; }
+.portrait { flex: none; width: 126px; height: 99px; image-rendering: pixelated; }
+.story-name { font-size: 19px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.facts { font-size: 14px; margin-top: 3px; }
+
+.story-then { padding: 9px 14px 12px; background: #fdeab5; border-bottom: 2px solid var(--line); font-size: 14px; }
+.put-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 5px 14px;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 3px 0 #c08f35;
+  cursor: pointer;
+}
+.put-back canvas { width: 22px; height: 20px; image-rendering: pixelated; }
+.put-back:hover { background: #ffe6a3; }
+.put-back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c08f35; }
+
+.story-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  list-style: none;
+  padding: 0;
+  scrollbar-color: var(--wood) transparent;
+}
+
+.change { padding: 8px 14px 10px 10px; border-bottom: 1px solid var(--line); border-left: 4px solid transparent; }
+.change.by-hand { background: #fadfce; }
+.change.undoing { background: #e2efcf; }
+.change.fresh { animation: arrive .35s ease-out; }
+.change.later > * { opacity: .5; }
+.change.here { border-left-color: #c08f35; }
+.change-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.change-head b { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.when-link { flex: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+.change-foot { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+.change .undo-entry { flex: none; }
+.aside { font-size: 13px; line-height: 1.35; color: var(--soft); }
+
+.cols { font-size: 14px; }
+.cols > div { display: flex; gap: 8px; }
+.cols dt { flex: none; min-width: 46px; color: var(--soft); }
+.cols dd { min-width: 0; overflow-wrap: anywhere; }
+.cols s { color: var(--soft); text-decoration-thickness: 1px; }
+.cols .to { color: var(--soft); }
+.cols.all { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 13px; }
+.cols.all > div { gap: 5px; }
+.cols.all dt { min-width: 0; }
+.cols.all.gone dd { text-decoration: line-through 1px; }
+.dab { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border: 1px solid var(--ink); vertical-align: -1px; }
 
 /* --- Narrow windows: the list goes below --- */
 

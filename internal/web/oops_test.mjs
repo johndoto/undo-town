@@ -114,6 +114,51 @@ test('an undo that failed can be tried again, also after a notice', async () => 
   assert.deepEqual(asked, ['/api/undo/3', '/api/undo/3']);
 });
 
+const restored = change(8, 'Put back 3 Fern Road', { restores: { seq: 5, time: 1 }, left: 'Its shop stayed away.' });
+
+test('a restore can be undone from the bar', async () => {
+  answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: 'Its shop stayed away.' };
+  const asking = oops.repair('/api/restore/5?table=buildings&key=3');
+  oops.hear(restored); // the stream is often quicker than the answer
+  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+  await asking;
+  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+  oops.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.deepEqual(asked, ['/api/restore/5?table=buildings&key=3', '/api/undo/8']);
+});
+
+test('if the answer comes first, the button follows with the stream', async () => {
+  answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: '' };
+  await oops.repair('/api/restore/5?table=buildings&key=3');
+  shows('Put back 3 Fern Road', '', false);
+  oops.hear(restored);
+  shows('Put back 3 Fern Road', 'Its shop stayed away.', true);
+});
+
+test('putting one thing back keeps the offer to undo the disaster', async () => {
+  oops.hear(deleted);
+  answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: '' };
+  await oops.repair('/api/undo/7?table=buildings&key=3');
+  oops.hear(restored);
+  shows('Deleted 38 buildings', 'Put back 3 Fern Road. Its shop stayed away.', true);
+  ctrlZ();
+  await settle();
+  assert.equal(asked.at(-1), '/api/undo/7');
+});
+
+test('what cannot be put back is said plainly', async () => {
+  answer = { ok: false, text: 'The table "trees" was dropped.' };
+  await oops.repair('/api/restore/5?table=trees');
+  shows("That didn't work.", 'The table "trees" was dropped.', false);
+  answer = { ok: true, changed: false, text: 'Nothing could be put back.', left: 'Something newer has taken its place.' };
+  await oops.repair('/api/restore/5?table=buildings&key=3');
+  shows('Nothing could be put back.', 'Something newer has taken its place.', false);
+  oops.hear(deleted);
+  await oops.repair('/api/restore/5?table=buildings&key=3');
+  shows('Deleted 38 buildings', 'Nothing could be put back. Something newer has taken its place.', true);
+});
+
 test('a page that just loaded looks past what made no difference', () => {
   oops.catchUp([change(9, 'Emptied out 0 rows', { total: 0, same: true }), again, deleted]);
   shows('Deleted 38 buildings', '', true);

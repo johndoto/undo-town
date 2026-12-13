@@ -20,7 +20,11 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-d
 const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 
 export class Feed {
-  // on = { point(table, row), undo(seq, text) }: an entry is pointed at, or should be undone.
+  // on = {
+  //   point(table, row)  an entry is pointed at
+  //   undo(seq, text)    it should be undone
+  //   open(table, row)   somebody wants to know more about a row
+  // }
   constructor(list, on) {
     this.list = list;
     this.on = on;
@@ -117,7 +121,7 @@ export class Feed {
   entry(r) {
     const li = el('li', { className: 'entry', dataset: { seq: r.seq, undone: r.undone ?? '' } });
     if (r.kind !== 'change') li.classList.add('special');
-    else if (r.undoes) li.classList.add('undoing');
+    else if (r.undoes || r.restores) li.classList.add('undoing');
     else if (r.total >= BIG && !r.same) li.classList.add('big');
     // Somebody's doing gets its undo button in plain sight, ordinary life has it
     // among the details.
@@ -131,7 +135,7 @@ export class Feed {
       const open = li.querySelector('.details');
       if (open) open.remove();
       else {
-        const box = details(r);
+        const box = details(r, this.on.open);
         if (r.kind === 'change' && !r.same && !loud) box.append(this.undoButton(r, li));
         li.append(box);
       }
@@ -147,28 +151,35 @@ export class Feed {
 }
 
 // details shows the rows themselves, and where the record is kept.
-function details(r) {
+function details(r, open) {
   const box = el('div', { className: 'details' });
   if (r.changes?.length) {
     const ul = el('ul');
-    for (const c of r.changes) ul.append(el('li', {}, ...change(c, r)));
+    for (const c of r.changes) ul.append(el('li', {}, ...change(c, r, open)));
     const more = r.counts.reduce((n, c) => n + (c.op === 'truncate' ? 1 : c.n), 0) - r.changes.length;
     if (more > 0 && !r.counts.some((c) => c.op === 'truncate')) ul.append(el('li', { textContent: `and ${more} more` }));
     box.append(ul);
   }
   if (r.undoes) box.append(el('p', { textContent: `This took back record ${r.undoes}. ${r.left ?? 'Nothing had to be left alone.'}` }));
+  if (r.restores) {
+    const { seq, time, row } = r.restores;
+    const what = row ? `This took back what record ${seq} did to one row.` : `This put back how it was at ${clock.format(time)}, after record ${seq}.`;
+    box.append(el('p', { textContent: `${what} ${r.left ?? ''}` }));
+  }
   const where = r.xid ? `Record ${r.seq}, transaction ${r.xid}, at ${r.lsn} in Postgres's log` : `Record ${r.seq}, at ${r.lsn} in Postgres's log`;
   box.append(el('p', { className: 'where', textContent: where }));
   return box;
 }
 
-function change(c, r) {
+function change(c, r, open) {
   const op = el('span', { className: `op op-${c.op}`, textContent: c.op });
   if (c.op === 'truncate') {
     const n = r.counts.find((x) => x.table === c.table && x.op === 'truncate')?.n ?? 0;
     return [op, ` ${c.table}, which held ${n} ${n === 1 ? 'row' : 'rows'}`];
   }
-  const out = [op, ` ${c.table}`];
+  const more = el('button', { type: 'button', className: 'link', textContent: c.table, title: 'What happened to this' });
+  more.addEventListener('click', () => open(c.table, c.new ?? c.old));
+  const out = [op, ' ', more];
   const value = (v) => (v === null ? 'NULL' : v === '' ? "''" : v);
   for (const [col, v] of Object.entries(c.new ?? c.old)) {
     const was = c.old?.[col];
@@ -188,7 +199,7 @@ function icon(r) {
   const row = first?.new ?? first?.old ?? {};
   const place = (img) => g.drawImage(img, Math.round((15 - img.width) / 2), 15 - img.height);
   if (r.kind !== 'change') place(art.flagIcon());
-  else if (r.undoes) place(art.undoIcon());
+  else if (r.undoes || r.restores) place(art.undoIcon());
   else if (first?.op === 'truncate') place(art.boomIcon());
   else if (first?.table === 'people') place(art.person(row, 0, false));
   else if (first?.table === 'trees') g.drawImage(art.tree(row.kind, 1, 0), -6, -21);

@@ -49,6 +49,7 @@ export class Scene {
     this.particles = [];
     this.pings = [];
     this.items = [];
+    this.selected = null; // { table, id, home } of the row that is being looked into
 
     this.lamps = [];
     this.plots = [];
@@ -310,6 +311,7 @@ export class Scene {
     if (night > 0.05) this.drawNightLights(now, night);
     for (const b of this.folk.bubbles) this.drawBubble(b, now);
     for (const p of this.pings) this.drawPing(p, now);
+    this.drawSelected(now);
 
     // Scale up by a whole number, so that every pixel stays square and crisp. The
     // browser does the last bit of fitting.
@@ -528,6 +530,19 @@ export class Scene {
     this.g.globalAlpha = 1;
   }
 
+  // drawSelected keeps corners around the row that is being looked into. Somebody who
+  // is indoors is wherever their house is.
+  drawSelected(now) {
+    if (!this.selected) return;
+    const { table, id, home } = this.selected;
+    const find = (t, i) => this.items.find((it) => it.table === t && it.row.id === i && !it.cut);
+    const it = find(table, id) ?? (home && find('buildings', home));
+    if (!it) return;
+    const [x, y, w, h] = it.box;
+    const air = 4 + (calm ? 0 : Math.round(Math.sin(now / 260)));
+    this.corners(x + w / 2, y + h / 2, w / 2 + air, h / 2 + air, '#ffd977');
+  }
+
   // A ping is four corners that close in on a spot.
   drawPing(p, now) {
     const t = Math.max(0, now - p.at) / 1300;
@@ -535,16 +550,21 @@ export class Scene {
     const half = Math.round(p.size / 2 + (1 - Math.min(t * 4, 1)) * 10);
     const cy = p.y - Math.round(p.size / 5);
     g.globalAlpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+    this.corners(p.x, cy, half, half, p.color);
+    g.globalAlpha = 1;
+  }
+
+  corners(cx, cy, halfW, halfH, light) {
+    const { g } = this;
     for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      const x = Math.round(p.x + sx * half);
-      const y = Math.round(cy + sy * half);
-      for (const [color, o] of [['#3a2b38', 1], [p.color, 0]]) {
+      const x = Math.round(cx + sx * halfW);
+      const y = Math.round(cy + sy * halfH);
+      for (const [color, o] of [['#3a2b38', 1], [light, 0]]) {
         g.fillStyle = color;
         g.fillRect(x - (sx > 0 ? 4 : 0) + o, y + o, 5, 1);
         g.fillRect(x + o, y - (sy > 0 ? 4 : 0) + o, 1, 5);
       }
     }
-    g.globalAlpha = 1;
   }
 
   // at finds what is under a point of the canvas, given in page pixels.

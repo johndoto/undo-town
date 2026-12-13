@@ -30,6 +30,8 @@ async function post(path) {
 
 export const strike = (id) => post(`/api/disasters/${id}`);
 
+const sentences = (text, left = '') => `${text.replace(/\.$/, '')}. ${left}`.trim();
+
 export class Oops {
   // before is called when something is about to be undone.
   constructor(bar, before = () => {}) {
@@ -56,12 +58,18 @@ export class Oops {
     this.seq = 0; // the record that the button would undo, or 0
     this.what = ''; // that record in words
     this.newest = 0; // the newest record ever offered
+    this.mild = false; // the offer is to undo a repair, which can give way to any other
+    this.repairs = 0; // how many repairs the stream has told about
   }
 
   // hear takes in a record from the live stream.
   hear(record) {
+    if (record.undoes || record.restores) this.repairs += 1;
     if (record.undoes) this.settled(record.undoes, record.text, record.left);
-    else if (!byHand(record)) return;
+    else if (record.restores && this.seq && !this.mild) {
+      this.busy = false;
+      this.say(sentences(record.text, record.left));
+    } else if (!byHand(record)) return;
     else if (!record.same) this.offer(record);
     else this.say(record.total ? `${record.text}.` : NOTHING);
   }
@@ -80,14 +88,17 @@ export class Oops {
     this.seq = record.seq;
     this.what = record.text;
     this.busy = false;
-    this.show('offer', this.what, '', OFFER);
+    // A restore may replace newer values, so it can be undone from here as well.
+    this.mild = Boolean(record.restores);
+    if (this.mild) this.show('done', this.what, record.left ?? '', OFFER);
+    else this.show('offer', this.what, '', OFFER);
   }
 
   // settled shows how the undo of record seq went, whoever asked for it.
   settled(seq, text, left = '') {
     this.busy = false;
     if (this.seq && this.seq !== seq) {
-      this.say(`${text.replace(/\.$/, '')}. ${left}`.trim());
+      this.say(sentences(text, left));
       return;
     }
     this.seq = 0;
@@ -100,6 +111,32 @@ export class Oops {
     if (this.busy) return; // the answer to the undo is about to take its place
     if (this.seq) this.show('offer', this.what, text, OFFER);
     else this.show('note', text, '', ANSWER);
+  }
+
+  // repair asks for something else to be put back: one row of a change, or a row or a
+  // table as it was. The record of it comes with the stream, and brings the button to
+  // undo it again.
+  async repair(path) {
+    if (this.busy) return;
+    this.before();
+    this.busy = true;
+    const { repairs } = this;
+    const slow = setTimeout(() => this.show('busy', 'Putting it back', '', OFFER), 400);
+    let state = 'done';
+    let text;
+    let left;
+    try {
+      const res = await post(path);
+      [text, left] = [res.text, res.left];
+      if (!res.changed) state = 'note';
+    } catch (err) {
+      [state, text, left] = ['failed', "That didn't work.", err.message];
+    }
+    clearTimeout(slow);
+    this.busy = false;
+    if (state === 'done' && this.repairs > repairs) return; // the stream was quicker
+    if (this.seq) this.say(sentences(text, left));
+    else this.show(state, text, left ?? '', left ? ANSWER * 2 : ANSWER);
   }
 
   // undo takes back a record, from the bar or from the list.
