@@ -4,10 +4,21 @@ A small pixel town that lives in a real Postgres database, with every change to 
 something terrible to it, and one click on **Undo** puts it right. Or drag the slider, and see the whole town as
 it was at any earlier moment.
 
+![The big red button runs DELETE FROM buildings and the whole town falls down. A bar slides in: "Deleted 40 buildings and 10 shops, 67 people lost their homes", with an Undo button. One click, and every house comes back.](docs/undo.gif)
+
+*A real `DELETE FROM buildings;`, then one click on Undo. Whatever changed in the meantime is left alone, and the bar
+says what. This is the page itself, recorded in a headless browser by [`tools/clip.mjs`](tools/clip.mjs)
+([sharper MP4](docs/undo.mp4)).*
+
 People move in, shops open and roofs get painted. Each of those is an ordinary SQL transaction. A
 recorder written in Go listens to Postgres's own change feed and stores every committed insert,
 update, delete and truncate in plain files. The page shows the town and lists what happened. That
 includes anything you do yourself in `psql`, and all of it can be undone.
+
+**In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
+[undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
+[why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[try to break it](#try-to-break-it) · [good to know](#good-to-know)
 
 ## Run it
 
@@ -44,6 +55,8 @@ Drag the slider under the town. The whole town goes back to how it was, the list
 happened by then, and the picture looks like an old film so that you can't mistake it for now. **Live**
 brings you back. You are only looking: the real town carries on in the meantime.
 
+![The town a few seconds after the red button, seen through the slider: an old-film tint, the time in the corner, empty plots, and a red spike on the slider where it happened.](docs/rewind.png)
+
 - The low purple bars are everyday life. A red spike is something that somebody did, and a green one is
   an undo. Point at one to see what it was. Yellow marks a gap in the history, or a table that is no
   longer recorded.
@@ -58,6 +71,8 @@ Click anything in town: a house, a person, a tree. The list on the right turns i
 first, with the time of each change and the old and new values. Each change has its own **Undo**, which
 takes back only what that change did to this one thing. If the change did more, the entry says so.
 
+![A house's story beside the town: a portrait of 12 Acorn Street, then "got another floor", "Put back" and "Tore down", each with its time, the old and new values, and an Undo button.](docs/story.png)
+
 Click a time in the story to see the town just after that change. If the thing was different then, a
 **Put it back as it was then** button shows what that would change today. While you look at the past, the
 line under the slider also offers to put a whole table back as it was, with the number of rows that are
@@ -69,10 +84,37 @@ the bar says why.
 
 Add `?hour=21` to the address to see the town at night. Otherwise a day there lasts six minutes.
 
+![The same town at night, with lit windows and street lamps.](docs/night.png)
+
 To stop, run `docker compose down`. The town and its history are still there next time. To start over
 with a new town, run `docker compose down -v`, which deletes both.
 
-## How a change gets on record
+## How the data flows
+
+```mermaid
+flowchart LR
+  you["You, in psql<br/>or on the page"] -->|SQL| tables
+  folk["Townsfolk<br/>(the simulator)"] -->|"SQL, signed 'townsfolk'"| tables
+  subgraph pg["Postgres 18, wal_level=logical"]
+    tables[("town tables<br/>REPLICA IDENTITY FULL")] --> wal["write-ahead log"]
+    wal --> slot["replication slot undo_town<br/>pgoutput plugin"]
+  end
+  slot -->|"committed transactions<br/>with old and new rows"| rec["Recorder (Go)"]
+  rec -->|"1 append, fsync"| seg[["segment files<br/>one record per transaction<br/>CRC-32C each"]]
+  rec -->|"every ~2,000 changes"| snap[["snapshot files<br/>every table, whole"]]
+  rec -.->|"2 confirm the position,<br/>only after the fsync"| slot
+  rec -->|"3 server-sent events"| page["The page<br/>canvas, no framework"]
+  seg & snap -->|"nearest snapshot<br/>+ replay = any moment"| page
+  page -->|"Undo, put back"| rec
+  rec -->|"compensating SQL<br/>in one transaction"| tables
+```
+
+Everything flows one way, round a circle. Changes go from the tables through Postgres's own log to the recorder,
+onto disk, and only then to the page. When you press Undo, the recorder writes ordinary SQL to the live tables,
+and that SQL comes back round the circle like any other change. So an undo is on record too, and can be undone.
+Looking at the past never leaves the recorder: it reads its own files and doesn't touch the database.
+
+### How a change gets on record
 
 1. A transaction commits. Postgres writes it to its log, as it always does. With `wal_level=logical`
    the log has enough detail to read the changes back out.
@@ -169,6 +211,61 @@ rebuilds it, and compares every value of every row (`TestPastMomentsMatchTheReal
 
 Daylight, smoke and where people walk aren't in the database. The page makes those up, also for the past.
 
+## Why these tools
+
+Each choice below had a fair alternative. This is why it went the way it did.
+
+**Postgres's own change feed (logical replication with `pgoutput`)**
+- *Instead of triggers that copy each change into an audit table.* Triggers would have to be put on every table,
+  add writes to every transaction, and can be switched off or forgotten. The point here is an ordinary database
+  that knows nothing about Undo Town. The feed comes from the log that Postgres writes anyway.
+- *Instead of polling for rows with a newer `updated_at`.* That needs an extra column, never sees a deleted row,
+  and misses every step between two polls.
+- *Instead of `wal2json` or another output plugin.* `pgoutput` comes with Postgres (it is what Postgres's own
+  replication uses), so there is nothing to install in the server. `pglogrepl` reads its messages.
+- *Instead of Debezium and Kafka.* Those are the usual answer when many systems need the changes. Here one
+  program does, and a JVM, Kafka and Kafka Connect would be three more things to run, and would hide the part
+  that is worth learning.
+
+**`REPLICA IDENTITY FULL`.** By default the feed only says *which* row was updated or deleted (its primary key).
+Undo needs every old value, so each update and delete carries the whole old row. The price is a bigger log.
+The history files claw some of it back: they keep the old row in full, but only the columns that changed in
+the new one.
+
+**A history store of its own, instead of SQLite, a second Postgres or a Kafka topic.** Partly because seeing how it is
+done is the point of the project. Partly because what it has to do is narrow: append whole transactions, never change
+them, find a moment, and survive being killed. `internal/history` is about 1,900 lines of Go, comments
+included. The format:
+- *Append-only segment files.* A crash can only damage the very end, which makes checking and repairing simple.
+- *One record per transaction*, so a half-applied transaction can never be seen.
+- *A CRC-32C checksum per record* finds a torn write. The Castagnoli polynomial is the one modern CPUs
+  compute in hardware.
+- *Varints and "same as before"* for values keep a change to one column of a wide row small.
+- *Snapshots* every few thousand changes keep a rewind short.
+- *An index in memory* (time and place of every record, plus 64 bits to rule out records that can't have
+  touched a given row) is rebuilt when the files are opened, so it can never disagree with them.
+
+  What it gives up: there are no queries beyond "this moment" and "this row", and nothing is ever thrown away.
+
+**Go.** One static binary in a small Alpine image, with no runtime to install. Goroutines suit a program that reads a
+feed, writes to disk and serves a page at the same time. `pgx` and `pglogrepl` are well-established libraries for the
+Postgres protocol and the replication messages. Rust would have done the job too. Go was one of the skills this project
+was meant to show.
+
+**Server-sent events, instead of a WebSocket.** The live list only flows one way, from the recorder to the page.
+SSE is plain HTTP, the browser's `EventSource` reconnects by itself, and neither side needs a library. Clicks go
+back as ordinary POST requests.
+
+**A canvas drawn in code, instead of image files or a front-end framework.** Every house, tree and person is a few
+lines in `sprites.js`. That keeps the art the project's own, with no licences to track, and the page is plain
+JavaScript modules with no build step.
+
+**`/metrics` written by hand, instead of the Prometheus client library.** A few counters, gauges and one histogram in the plain
+text format don't need a dependency.
+
+**Docker Compose.** `docker compose up` is all a visitor needs, the versions are pinned, and the recorder runs in a
+container of its own, so it can be killed without stopping the town.
+
 ## Look inside
 
 See what's in the files, without the page or the database:
@@ -187,6 +284,11 @@ docker compose -f compose.bench.yaml run --rm crash
 docker compose -f compose.bench.yaml run --rm measure
 docker compose -f compose.bench.yaml down -v
 ```
+
+They use the Compose name `undo-town-bench`, so they leave a running town alone. `CRASH_FOR` sets how long the crash
+test goes on and `BENCH_CHANGES` how many changes the measurements record, for example
+`CRASH_FOR=10m docker compose -f compose.bench.yaml run --rm crash`. Each run overwrites the files in
+`bench/results`, so `git diff bench/results` shows how your machine compares with the run below.
 
 **`crash`** starts the real recorder program and, while eight connections write to a town as fast as they
 can, kills it with `SIGKILL` at random moments for two minutes (`CRASH_FOR=5m` for longer), starting it again
@@ -235,6 +337,62 @@ What the numbers say:
   update arrives with the whole row before and after. The files keep the row before in full, and of the row after
   only the columns that are different.
 
+## Try to break it
+
+Each of these was tried on a running town while this README was written. Keep the page open while you do
+them. SQL goes into `docker compose exec db psql -U town town`.
+
+**Undo something that has been changed since.** Press *Paint every roof pink*, then paint one roof again by hand:
+
+```sql
+UPDATE buildings SET roof = 'gold' WHERE name = 'The Town Hall';
+```
+
+Now press Undo beside *Painted ... roofs pink* in the list (the bar is offering the gold one now, because that came last).
+Every other roof gets its old colour back, the Town Hall stays gold, and the bar says: "The Town Hall kept its newer roof."
+
+**Kill the recorder.** Turn the town up with `TOWN_RATE=50 docker compose up -d`, then:
+
+```
+docker compose kill recorder
+docker compose start recorder
+```
+
+The page says *Lost the recorder. Trying again.*, because the recorder also serves it. Once the recorder is back, the
+list picks up again with everything the townsfolk did in the meantime, numbered without a hole. Postgres kept those changes for the recorder, because it hadn't confirmed them yet. To do this hundreds of times,
+and count every transaction, run the [crash test](#kill-it-and-measure-it).
+
+**Restart the database.** `docker compose restart db`. The recorder logs `not recording, will try again`, and a moment
+later goes on from where it was.
+
+**Change a table's shape.** Postgres's change feed doesn't describe a new column, so the recorder can't make sense
+of the rows that follow:
+
+```sql
+ALTER TABLE trees ADD COLUMN height int;
+```
+
+At the next change to a tree, the recorder stops recording `trees`, logs `STOPPED RECORDING A TABLE`, and the page
+says so, with a yellow mark on the slider. The other tables go on being recorded. Undo and restore leave `trees`
+alone from then on. To get it back, start over with `docker compose down -v`.
+
+**Take away the recorder's bookmark.** While the recorder is stopped, drop its replication slot:
+
+```
+docker compose stop recorder
+docker compose exec db psql -U town town -c "SELECT pg_drop_replication_slot('undo_town');"
+docker compose start recorder
+```
+
+The recorder can't know what it missed, so it doesn't pretend. It logs `THERE IS A GAP IN THE HISTORY`, takes a fresh
+copy of every table, and the page shows a yellow notice and a yellow mark. The same happens if the recorder is away so
+long that Postgres gives up keeping its log (512 MB here).
+
+**Things that do get past it**, on purpose or because Postgres doesn't say:
+- `DROP TABLE` sends nothing down the change feed, so the history goes on showing the rows that table had.
+- A table created later isn't recorded.
+- See [Good to know](#good-to-know) for the rest.
+
 ## Good to know
 
 - **It isn't a backup system and isn't for production.** It's a demo for one viewer on one computer.
@@ -274,6 +432,8 @@ What the numbers say:
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
 | `tools/shot.mjs` | Takes pictures of the page with a headless browser |
+| `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
+| `docs` | The clip and the pictures in this README |
 
 ## Settings
 
