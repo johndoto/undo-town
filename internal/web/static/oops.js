@@ -18,7 +18,7 @@ const byHand = (r) => r.kind === 'change' && !r.townsfolk;
 
 // post sends a request that changes something. It returns the answer, or throws an
 // Error with a sentence that can be shown.
-async function post(path) {
+export async function post(path) {
   let res;
   try {
     res = await fetch(path, { method: 'POST' });

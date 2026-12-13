@@ -13,6 +13,7 @@
   <header>
     <h1><canvas id="logo" role="img" aria-label="Undo Town"></canvas></h1>
     <p class="tagline">A little town in a real Postgres database. Every change goes on record.</p>
+    <button type="button" id="hush" class="hush" aria-pressed="false" hidden>Pause the townsfolk</button>
     <p id="status" class="status" role="status" data-state="starting">Starting</p>
   </header>
 
@@ -22,6 +23,7 @@
         <div id="notices" role="alert"></div>
         <canvas id="town" role="img" aria-label="A pixel town seen from above, drawn from the database as it is right now"></canvas>
         <p id="then" class="then" hidden></p>
+        <p id="hushed" class="hushed" hidden></p>
         <p id="waiting" class="waiting">Looking for the town</p>
         <div id="tip" class="tip" hidden></div>
         <div id="oops" class="oops" hidden></div>

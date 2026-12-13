@@ -373,7 +373,7 @@ export class Scene {
 
   addPerson(p, now) {
     if (p.state === 'home') return;
-    const step = p.state === 'walk' ? 1 + (Math.floor(now / 170 + Number(p.row.id)) % 2) : 0;
+    const step = p.state === 'walk' && !this.folk.still ? 1 + (Math.floor(now / 170 + Number(p.row.id)) % 2) : 0;
     const hop = now - p.born < 300 ? Math.round(Math.sin(((now - p.born) / 300) * Math.PI) * 5) : 0;
     const [x, y] = [Math.round(p.x), Math.round(p.y)];
     this.items.push({

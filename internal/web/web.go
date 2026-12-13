@@ -35,6 +35,7 @@ type Server struct {
 	log   *slog.Logger
 	url   string // the live database, for undo and for disasters
 	undo  *undo.Undoer
+	folk  *townsfolk // the pause button
 
 	rewinding  sync.Mutex // one at a time, because each builds a copy of every table
 	rewinds    atomic.Int64
@@ -42,7 +43,7 @@ type Server struct {
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store)}
+	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -65,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	page.HandleFunc("GET /api/row", s.row)
 	page.HandleFunc("POST /api/undo/{seq}", s.takeBack)
 	page.HandleFunc("POST /api/restore/{seq}", s.restore)
+	page.HandleFunc("GET /api/townsfolk", s.townsfolkState)
+	page.HandleFunc("POST /api/townsfolk/pause", s.pauseTownsfolk(true))
+	page.HandleFunc("POST /api/townsfolk/resume", s.pauseTownsfolk(false))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", s.metrics)
@@ -344,7 +348,8 @@ type jsonTimeline struct {
 	Step   int64              `json:"step"`
 	Bars   [][2]int64         `json:"bars"` // when, and how many rows everyday life changed
 	Marks  []jsonTimelineMark `json:"marks"`
-	Pauses [][2]int64         `json:"pauses"`
+	Pauses [][2]int64         `json:"pauses"` // long quiet times, which the slider folds up
+	Paused [][2]int64         `json:"paused"` // when the townsfolk were paused. An end of 0 means still.
 }
 
 type jsonTimelineMark struct {
@@ -368,7 +373,9 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tl := s.store.Timeline(from, now, bars)
-	out := jsonTimeline{First: tl.First.UnixMilli(), From: tl.From.UnixMilli(), To: tl.To.UnixMilli(), Step: tl.Step.Milliseconds(), Bars: [][2]int64{}, Marks: []jsonTimelineMark{}, Pauses: [][2]int64{}}
+	paused, _ := s.folk.stretches(r.Context(), 3*time.Second, true)
+	out := jsonTimeline{First: tl.First.UnixMilli(), From: tl.From.UnixMilli(), To: tl.To.UnixMilli(), Step: tl.Step.Milliseconds(), Bars: [][2]int64{}, Marks: []jsonTimelineMark{}, Pauses: [][2]int64{},
+		Paused: pausedStretches(paused, tl.From)}
 	for _, b := range tl.Bars {
 		out.Bars = append(out.Bars, [2]int64{b.Start.UnixMilli(), int64(b.Rows)})
 	}
@@ -529,6 +536,7 @@ type jsonStats struct {
 	Stopped   map[string]string `json:"stopped,omitempty"`
 	Gap       *jsonRecord       `json:"gap,omitempty"`
 	Mismatch  string            `json:"mismatch,omitempty"`
+	Townsfolk *jsonTownsfolk    `json:"townsfolk,omitempty"` // missing if the database can't be asked
 }
 
 func (s *Server) stats() jsonStats {
@@ -550,6 +558,10 @@ func (s *Server) stats() jsonStats {
 	}
 	if err := s.store.Mismatch(); err != nil {
 		out.Mismatch = err.Error()
+	}
+	if list, ok := s.folk.stretches(context.Background(), time.Second, false); ok {
+		folk := describeTownsfolk(list)
+		out.Townsfolk = &folk
 	}
 	return out
 }

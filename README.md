@@ -70,6 +70,18 @@ brings you back. You are only looking: the real town carries on in the meantime.
   the focus. Page Up and Page Down take ten changes at a time, and Esc goes back to Live.
 - If nothing was recorded for three minutes or more, for example because the town was switched off,
   that time is folded up into a narrow torn strip.
+- Blue stripes with a pause sign mark the time the townsfolk were paused (see below). Those keep their
+  real width, unless the pause lasted more than an hour.
+
+### Pause the townsfolk
+
+**Pause the townsfolk**, at the top of the page, stops ordinary life: nobody moves house, no roofs get
+painted, and the people in the streets stand still. It holds for every open page and after a reload or a
+restart, until you press **Resume the townsfolk**. A sign over the town says since when.
+
+Only the townsfolk stop. What you do yourself, with the buttons or in psql, still goes on record, gets the
+undo bar and can be undone. That makes a quiet town handy for trying things out: the list shows only your
+own changes. The slider shades each paused stretch.
 
 ### What happened to this
 
@@ -216,6 +228,22 @@ are busy, it copies the real tables at 60 moments. Afterwards it looks up each m
 rebuilds it, and compares every value of every row (`TestPastMomentsMatchTheRealTables`).
 
 Daylight, smoke and where people walk aren't in the database. The page makes those up, also for the past.
+
+## How pausing works
+
+The switch is kept in the database, in a schema of the townsfolk's own: `townsfolk.pauses` has a row for every
+pause, with when it began and when it ended. The recorder only follows the tables in `public`, so flipping the
+switch is never in the history, and the town's tables stay as they were. The page asks the recorder, the recorder
+asks the database, and the slider draws the stretches from that table, which is why they are still there after a
+reload.
+
+The townsfolk look at the switch at the start of every transaction. Looking alone would leave a gap: a transaction
+that had looked just before you pressed Pause could still commit just after. So every townsfolk transaction first
+takes a shared advisory lock (`pg_advisory_xact_lock_shared`), and holds it until it commits. Pause takes the same
+lock for itself alone, so it waits for whatever the townsfolk are halfway through, and only then writes the time the
+pause began. Every townsfolk change is therefore committed before a pause begins or after it ends, never during it.
+`TestPauseStopsTheTownsfolk` checks exactly that against the history, with the townsfolk set to 300 transactions a
+second.
 
 ## Why these tools
 
@@ -446,7 +474,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/history` | The files: records, checksums, snapshots, finding a moment and rebuilding it |
 | `internal/undo` | Takes back one transaction and keeps what came after it, and puts back a row or a table |
 | `internal/describe` | Puts a transaction into a plain sentence |
-| `internal/town` | The tables, the first inhabitants, the townsfolk and the disasters |
+| `internal/town` | The tables, the first inhabitants, the townsfolk, their pause switch and the disasters |
 | `internal/web` | The page, the live stream and `/metrics` for Prometheus |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
@@ -476,7 +504,8 @@ node --test "internal/web/*_test.mjs"
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and
 over while writers are busy and check that nothing is lost or stored twice. They compare rebuilt moments
 with what the real tables held at the time. And they undo every disaster, compare all rows with how they
-were, and do it again in a town that is much too busy:
+were, and do it again in a town that is much too busy. One pauses busy townsfolk three times and checks that
+nothing of theirs was committed while they were paused:
 
 ```
 docker compose -f compose.test.yaml run --rm test

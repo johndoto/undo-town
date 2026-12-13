@@ -39,6 +39,27 @@ export class Axis {
   }
 }
 
+const FOLD = 3 * MINUTE; // the shortest quiet time that the recorder folds up
+const LONG_PAUSE = 60 * MINUTE;
+
+// unfold takes the paused stretches of the townsfolk out of the folds. Of course
+// nothing happens while they are paused, but somebody who pressed Pause wants to see
+// that time, not have it folded away. A pause of more than an hour is folded like any
+// other quiet time. A pause that goes on (with an end of 0) lasts until now.
+export function unfold(folds, paused, now) {
+  const cuts = paused.map(([a, b]) => [a, b || now]).filter(([a, b]) => b - a <= LONG_PAUSE);
+  let out = folds;
+  for (const [p, q] of cuts) {
+    out = out.flatMap(([a, b]) => (q <= a || p >= b ? [[a, b]] : [[a, p], [q, b]]));
+  }
+  return out.filter(([a, b]) => b - a >= FOLD);
+}
+
+// pausedAt finds the paused stretch at a moment, with a real end.
+export function pausedAt(paused, time, now) {
+  return paused.map(([a, b]) => [a, b || now]).find(([a, b]) => time >= a && time <= b);
+}
+
 const hm = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const hms = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
@@ -163,6 +184,17 @@ export class Timeline {
     }
   }
 
+  // townsfolk hears that they were paused or went on, and shows it at once.
+  townsfolk(state) {
+    if (!this.data) return;
+    const paused = (this.data.paused ??= []);
+    const open = paused.find(([, b]) => !b);
+    if (state.paused && !open) paused.push([state.since, 0]);
+    if (!state.paused && open) open[1] = this.now();
+    this.draw();
+    this.refresh();
+  }
+
   // current is the stretch of time to show right now. It moves along with the clock.
   current() {
     const { data, span } = this;
@@ -171,7 +203,7 @@ export class Timeline {
     // A pause that was still going on when we asked goes on until the next change.
     const newest = Math.max(data.bars.at(-1)?.[0] ?? 0, data.marks.at(-1)?.time ?? 0);
     const pauses = data.pauses.map(([a, b]) => [a, b === data.to && newest <= a ? now : b]);
-    return new Axis(start, now, pauses);
+    return new Axis(start, now, unfold(pauses, data.paused ?? [], now));
   }
 
   place(e) {
@@ -208,6 +240,14 @@ export class Timeline {
     const room = base - AIR - 3;
 
     for (const p of axis.pieces) if (p.pause) drawFold(g, p.x0 * w, (p.x1 - p.x0) * w, AIR, base - AIR);
+    // While the townsfolk were paused.
+    for (const [a, b] of data.paused ?? []) {
+      const end = b || this.now();
+      if (end < axis.from || a > axis.to) continue;
+      const x0 = Math.round(axis.x(Math.max(a, axis.from)) * w);
+      const x1 = Math.round(axis.x(Math.min(end, axis.to)) * w);
+      drawPaused(g, x0, Math.max(x1 - x0, 3), AIR, base - AIR);
+    }
 
     // Everyday life is a low hum along the bottom. Whatever somebody did stands out.
     const most = Math.max(8, ...data.bars.map((b) => b[1]));
@@ -295,8 +335,11 @@ export class Timeline {
     if (tip.hidden) return;
     const pixels = (m) => Math.abs(axis.x(m.time) - hover) * w;
     const near = this.data.marks.filter((m) => m.time >= axis.from && pixels(m) < 6).sort((a, b) => pixels(a) - pixels(b))[0];
-    const lines = [clockText(near ? near.time : axis.time(hover), this.now())];
+    const time = near ? near.time : axis.time(hover);
+    const lines = [clockText(time, this.now())];
     if (near) lines.push(this.wordsFor(near.seq));
+    const quiet = pausedAt(this.data.paused ?? [], time, this.now());
+    if (quiet) lines.push(`The townsfolk were paused for ${agoText(quiet[1] - quiet[0]).replace(/ ago$/, '').replace('just now', 'a moment')}.`);
     const text = lines.filter(Boolean).join('\n');
     if (tip.dataset.text !== text) {
       tip.dataset.text = text;
@@ -312,6 +355,31 @@ export class Timeline {
       fetch(`/api/history?before=${seq + 1}&limit=1`).then((r) => r.json()).then(([r]) => this.words.set(seq, r?.text ?? '')).catch(() => this.words.delete(seq));
     }
     return this.words.get(seq);
+  }
+}
+
+// drawPaused shades the time in which the townsfolk were paused: cool stripes, with
+// a pause sign where it begins if there is room.
+function drawPaused(g, x, w, y, h) {
+  g.save();
+  g.beginPath();
+  g.rect(x, y, w, h);
+  g.clip();
+  g.fillStyle = 'rgba(120, 160, 214, .2)';
+  g.fillRect(x, y, w, h);
+  g.fillStyle = 'rgba(150, 186, 232, .3)';
+  for (let i = -h; i < w; i += 6) {
+    for (let j = 0; j < h; j += 2) g.fillRect(x + i + j, y + h - j - 2, 2, 2);
+  }
+  g.restore();
+  g.fillStyle = '#8fb4e6';
+  g.fillRect(x, y, w, 2);
+  if (w >= 14) {
+    g.fillStyle = '#231a29';
+    g.fillRect(x + 3, y + 4, 9, 9);
+    g.fillStyle = '#bcd4f2';
+    g.fillRect(x + 5, y + 6, 2, 5);
+    g.fillRect(x + 8, y + 6, 2, 5);
   }
 }
 

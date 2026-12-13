@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -33,6 +34,9 @@ func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	one("snapshots", "gauge", "Number of snapshot files.", disk.Snapshots)
 	one("rewinds_total", "counter", "Past moments rebuilt since the program started.", s.rewinds.Load())
 	one("last_rewind_seconds", "gauge", "Time it took to rebuild the newest one.", time.Duration(s.lastRewind.Load()).Seconds())
+	if list, ok := s.folk.stretches(context.Background(), time.Second, false); ok {
+		one("townsfolk_paused", "gauge", "1 while the townsfolk are paused from the page.", bit(describeTownsfolk(list).Paused))
+	}
 	one("mismatch", "gauge", "1 if a change didn't fit the recorded tables, which should never happen.", bit(s.store.Mismatch() != nil))
 
 	const h = "undo_town_capture_delay_seconds"

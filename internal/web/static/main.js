@@ -5,6 +5,7 @@ import { Rewind } from './rewind.js';
 import { atHour, Scene } from './scene.js';
 import { drawLogo, stepIcon } from './sprites.js';
 import { Story } from './story.js';
+import { Townsfolk } from './townsfolk.js';
 import { agoText, clockText, Timeline } from './timeline.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +50,10 @@ connect({
     for (const m of record.marks ?? []) feed.mark(m.seq, m.undone);
     oops.hear(record);
   },
-  stats: showStats,
+  stats(s) {
+    showStats(s);
+    townsfolk.hear(s.townsfolk);
+  },
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
 });
 
@@ -119,6 +123,17 @@ const timeline = new Timeline($('timeline'), {
   step: (by) => rewind.step(by, newest),
   live: () => rewind.live(),
 });
+
+// --- Pausing the townsfolk ---
+
+const townsfolk = new Townsfolk($('hush'), $('hushed'), {
+  changed(state) {
+    scene.folk.still = state.paused;
+    timeline.townsfolk(state);
+  },
+  failed: (text) => oops.say(text),
+});
+townsfolk.load();
 
 // offerTables has a button for every table that is different now, to put it back as it
 // was at the moment in view.

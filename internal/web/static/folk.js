@@ -17,6 +17,7 @@ export class Folk {
     this.town = town;
     this.all = new Map(); // person id -> walker
     this.bubbles = [];
+    this.still = false; // while the townsfolk are paused, everybody stands where they are
   }
 
   put(row, quiet, now) {
@@ -151,7 +152,7 @@ export class Folk {
       if (p.dying && now > p.dying) {
         if (p.state !== 'home' && now < p.dying + 1000) this.town.puff(p.x, p.y - 4, 5, ['#ffffff', '#e8dcf4'], 4);
         this.all.delete(id);
-      } else {
+      } else if (!this.still) {
         this.moveOne(p, dt, night, now);
       }
     }

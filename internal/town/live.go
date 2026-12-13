@@ -147,6 +147,14 @@ func Live(ctx context.Context, pool *pgxpool.Pool, rate float64, log *slog.Logge
 		<-ctx.Done()
 		return
 	}
+	// The pause button needs its switch, even in a database that is older than it.
+	for PrepareSwitch(ctx, pool) != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Warn("can't make the switch for the pause button yet, will try again")
+		time.Sleep(time.Second)
+	}
 	workers := min(1+int(rate/150), 16)
 	var wg sync.WaitGroup
 	for w := range workers {
@@ -160,6 +168,7 @@ func live(ctx context.Context, pool *pgxpool.Pool, rate float64, worker uint64, 
 	gap := float64(time.Second) / rate
 	next := time.Now()
 	var ruinedSince, lastComplaint time.Time
+	paused := false
 	for {
 		// An uneven beat feels more natural than a metronome.
 		next = next.Add(time.Duration(gap * (0.5 + r.Float64())))
@@ -172,8 +181,17 @@ func live(ctx context.Context, pool *pgxpool.Pool, rate float64, worker uint64, 
 		case <-time.After(time.Until(next)):
 		}
 		err := happen(ctx, pool, r, &ruinedSince)
+		if now := errors.Is(err, ErrPaused); now != paused && (now || err == nil) {
+			paused = now
+			if worker == 0 {
+				log.Info(map[bool]string{true: "the townsfolk are paused", false: "the townsfolk go on"}[paused])
+			}
+		}
 		var pe *pgconn.PgError
 		switch {
+		case paused:
+			// Look at the switch a few times a second, whatever the rate.
+			next = time.Now().Add(250 * time.Millisecond)
 		case err == nil, ctx.Err() != nil, errors.Is(err, pgx.ErrNoRows):
 		case errors.As(err, &pe) && (pe.Code[:2] == "23" || pe.Code[:2] == "40"):
 			// Two things happened to the same house at once. One of them didn't.
@@ -186,6 +204,9 @@ func live(ctx context.Context, pool *pgxpool.Pool, rate float64, worker uint64, 
 
 func happen(ctx context.Context, pool *pgxpool.Pool, r *rand.Rand, ruinedSince *time.Time) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if err := awake(ctx, tx); err != nil {
+			return err
+		}
 		var h headcount
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM buildings), (SELECT count(*) FROM people),
 			(SELECT count(*) FROM people WHERE home_id IS NULL), (SELECT count(*) FROM shops), (SELECT count(*) FROM trees)`).
