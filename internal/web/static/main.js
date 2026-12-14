@@ -194,6 +194,11 @@ async function offerLatest() {
   oops.catchUp(await res.json());
 }
 
+// How to reach psql depends on how the town runs (Compose, or one container).
+fetch('/api/about').then((r) => r.json()).then(({ psql }) => {
+  if (psql) document.querySelector('.try code').textContent = psql;
+}).catch(() => {});
+
 for (const d of await (await fetch('/api/disasters')).json()) {
   const worst = !$('disasters').children.length;
   const b = el('button', { type: 'button', className: worst ? 'disaster worst' : 'disaster', title: `${d.sql}\n\n${d.moral}` },

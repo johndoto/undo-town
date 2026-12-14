@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -43,4 +44,37 @@ func TestHealthFollowsTheRecorder(t *testing.T) {
 	check(http.StatusOK, "recording")
 	s.status = func() recorder.Status { return recorder.Status{State: "waiting", Detail: "Can't reach the database."} }
 	check(http.StatusServiceUnavailable, "Can't reach the database.")
+}
+
+// The page tells visitors how to reach psql. Under Compose that is the
+// db service; in the one-container demo it is the container itself.
+func TestThePsqlHintFitsHowTheTownRuns(t *testing.T) {
+	store, err := history.Open(t.TempDir(), history.Options{Everyday: town.Signature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	about := func(s *Server) string {
+		t.Helper()
+		srv := httptest.NewServer(s.Handler())
+		defer srv.Close()
+		res, err := http.Get(srv.URL + "/api/about")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var a struct{ PSQL string }
+		if err := json.NewDecoder(res.Body).Decode(&a); err != nil {
+			t.Fatal(err)
+		}
+		return a.PSQL
+	}
+	s := New(store, recorder.New("", store, slog.Default()), "", slog.Default())
+	if got := about(s); got != "docker compose exec db psql -U town town" {
+		t.Errorf("under Compose the hint is %q", got)
+	}
+	s.PSQLHint = "docker exec -it <container> psql"
+	if got := about(s); got != "docker exec -it <container> psql" {
+		t.Errorf("in the demo the hint is %q", got)
+	}
 }

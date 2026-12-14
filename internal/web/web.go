@@ -41,6 +41,9 @@ type Server struct {
 	// pretend.
 	status func() recorder.Status
 
+	// PSQLHint is the command the page offers for typing SQL by hand.
+	PSQLHint string
+
 	signals  *signals     // requests on their way, for the architecture page
 	watching atomic.Int64 // live streams open right now
 
@@ -50,7 +53,7 @@ type Server struct {
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status}
+	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status, PSQLHint: "docker compose exec db psql -U town town"}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -72,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	page.HandleFunc("GET /api/timeline", s.timeline)
 	page.HandleFunc("GET /api/history", s.history)
 	page.HandleFunc("GET /api/events", s.events)
+	page.HandleFunc("GET /api/about", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"psql": s.PSQLHint}) })
 	page.HandleFunc("GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) })
 	page.HandleFunc("POST /api/disasters/{id}", s.strike)
 	page.HandleFunc("GET /api/row", s.row)

@@ -25,7 +25,9 @@ USER town
 WORKDIR /town
 # The ready-made town: Postgres's files and the history, with slot and snapshot.
 RUN undo-town-bake
-ENV PORT=8080 TOWN_RATE=1
+ENV PORT=8080 TOWN_RATE=1 \
+    PGHOST=/town/run PGUSER=town PGDATABASE=town \
+    PSQL_HINT="docker exec -it <container> psql"
 EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=3s --start-period=60s CMD ["undo-town", "health"]
 ENTRYPOINT ["undo-town", "demo"]

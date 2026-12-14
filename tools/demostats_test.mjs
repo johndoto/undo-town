@@ -1,0 +1,52 @@
+// node --test tools/demostats_test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { summary, newestMistake, report, cgroup, cpuShare } from './demostats-lib.mjs';
+
+test('a summary has the median, the highest and how many', () => {
+  assert.deepEqual(summary([3, 1, 2]), { n: 3, median: 2, max: 3, min: 1 });
+  assert.deepEqual(summary([4, 1, 3, 2]), { n: 4, median: 2.5, max: 4, min: 1 });
+  assert.deepEqual(summary([]), { n: 0, median: NaN, max: NaN, min: NaN });
+});
+
+test('the newest mistake is what Undo should take back', () => {
+  const list = [
+    { seq: 9, kind: 'change', townsfolk: true },
+    { seq: 8, kind: 'change', undoes: 7 }, // an undo, not a mistake
+    { seq: 7, kind: 'change', undone: 'yes' },
+    { seq: 6, kind: 'change', same: true },
+    { seq: 5, kind: 'change' },
+  ];
+  assert.equal(newestMistake(list, 0), 5);
+  assert.equal(newestMistake(list, 5), 0, 'nothing newer than 5');
+  assert.equal(newestMistake([{ seq: 12, kind: 'change', restores: { seq: 3 } }, { seq: 11, kind: 'change' }], 0), 11);
+});
+
+test('the report names the machine and every figure', () => {
+  const md = report({
+    when: '2026-12-14T16:00:00Z', machine: 'Docker 29 on a Windows desktop PC', image: 'undo-town-demo', imageMiB: 300,
+    limits: '--memory 1g --cpus 0.25',
+    starts: [{ live: 1400, first503: 300, said: 1200 }, { live: 1500, first503: 310, said: 1300 }],
+    idle: { seconds: 60, mem: summary([100, 110]), cpu: summary([1, 2]) },
+    busy: { seconds: 60, mem: summary([150, 170]), cpu: summary([20, 25]), streams: 5, disasters: 10, undos: 10, rewinds: 300, errors: 0 },
+    processes: [{ rss: 30, what: 'postgres' }],
+  });
+  for (const want of ['Windows desktop PC', '--cpus 0.25', 'Startup', 'Idle memory', 'Busy memory', '170', '1.45 s', '5 live streams']) {
+    assert.ok(md.includes(want), `report lacks ${want}:\n${md}`);
+  }
+});
+
+test('cgroup files give CPU time and memory the way docker stats counts it', () => {
+  const text = [
+    'usage_usec 249586', 'user_usec 100040', 'system_usec 149545', '',
+    'current 130281472', 'peak 140000000',
+    'anon 50000000', 'file 70000000', 'inactive_anon 0', 'inactive_file 60000000', 'active_file 10000000',
+  ].join('\n');
+  const c = cgroup(text);
+  assert.equal(c.cpuUsec, 249586);
+  assert.equal(c.peakMiB, 140000000 / 1024 ** 2);
+  // docker stats: usage minus the file cache that could be dropped at once
+  assert.equal(c.memMiB, (130281472 - 60000000) / 1024 ** 2);
+  // CPU between two readings, as a share of one CPU
+  assert.equal(cpuShare({ cpuUsec: 1_000_000, at: 0 }, { cpuUsec: 1_500_000, at: 2000 }), 25);
+});

@@ -99,7 +99,11 @@ func record(ctx context.Context, log *slog.Logger) error {
 	}()
 	addr := env("ADDR", "127.0.0.1:8090")
 	log.Info("the page is served", "address", addr)
-	err = web.Serve(ctx, addr, web.New(store, rec, os.Getenv("DATABASE_URL"), log).Handler())
+	srv := web.New(store, rec, os.Getenv("DATABASE_URL"), log)
+	if h := os.Getenv("PSQL_HINT"); h != "" {
+		srv.PSQLHint = h
+	}
+	err = web.Serve(ctx, addr, srv.Handler())
 	cancel(nil)
 	<-recorded
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
