@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-let page;
+let page = new EventTarget();
 globalThis.addEventListener = (...args) => page.addEventListener(...args);
 class Fake extends EventTarget {
   dataset = {};

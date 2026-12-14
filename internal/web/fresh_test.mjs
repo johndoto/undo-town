@@ -17,9 +17,10 @@ test('the time until a fresh town, in words', () => {
   assert.equal(freshText({ left: -1, maxHistory: 64e6 }), 'The town starts afresh when its history passes 64 MB, so do your worst.');
 });
 
-// A page with a pretend clock and a pretend gate.
+// A page with a pretend clock and a pretend gate. p.away says nobody is there
+// (dozing or hidden); p.back() is somebody coming back.
 function page(answers) {
-  const p = { clock: 1_000_000, reloads: 0, asked: 0, sign: { hidden: true, textContent: '', title: '' } };
+  const p = { clock: 1_000_000, reloads: 0, asked: 0, away: false, waiting: [], sign: { hidden: true, textContent: '', title: '' } };
   p.fresh = new Fresh(p.sign, {
     now: () => p.clock,
     ask: async () => {
@@ -28,7 +29,13 @@ function page(answers) {
       return a && { ...a };
     },
     reload: () => (p.reloads += 1),
+    away: () => p.away,
+    whenBack: (then) => p.waiting.push(then),
   });
+  p.back = async () => {
+    p.away = false;
+    for (const then of p.waiting.splice(0)) await then();
+  };
   return p;
 }
 
@@ -82,4 +89,72 @@ test('without fresh starts the page says nothing', async () => {
   p.clock += 99 * MIN;
   await p.fresh.tick();
   assert.equal(p.reloads, 0);
+});
+
+// A page left open with nobody there must not load the fresh town by itself: that
+// would open a live stream and wake the townsfolk (and keep the small public
+// container awake) for nobody.
+test('a dozing page neither asks nor loads at a fresh start until somebody is there', async () => {
+  let answer = { ready: true, town: 1, in: 2 * MIN, every: 30 * MIN, maxHistory: 0 };
+  const p = page(() => answer);
+  await p.fresh.start();
+  const asked = p.asked;
+
+  p.away = true; // the recorder said bye, and nobody has moved the mouse since
+  answer = { ready: true, town: 2, in: 30 * MIN, every: 30 * MIN, maxHistory: 0 };
+  for (let s = 0; s < 5 * 60; s++) {
+    p.clock += 1000;
+    await p.fresh.tick();
+  }
+  assert.equal(p.asked, asked, 'it asked the gate while nobody was there');
+  assert.equal(p.reloads, 0, 'it loaded the fresh town while nobody was there');
+  assert.equal(p.sign.textContent, 'Time for a fresh town. Move the mouse to see it.');
+  assert.equal(p.waiting.length, 1, 'it waits for somebody, once');
+
+  // A stream that is lost meanwhile doesn't make it ask either.
+  p.fresh.lost();
+  p.clock += 1000;
+  await p.fresh.tick();
+  assert.equal(p.asked, asked);
+
+  await p.back();
+  assert.equal(p.asked, asked + 1, 'somebody came back: it asks once');
+  assert.equal(p.reloads, 1, 'and loads the fresh town');
+});
+
+test('a hidden page asks nothing, and catches up when it is shown', async () => {
+  const answer = { ready: true, town: 1, in: 20 * MIN, every: 30 * MIN, maxHistory: 0 };
+  const p = page(() => answer);
+  await p.fresh.start();
+  const asked = p.asked;
+  p.away = true;
+  for (let s = 0; s < 10 * 60; s++) {
+    p.clock += 1000;
+    await p.fresh.tick();
+  }
+  assert.equal(p.asked, asked, 'no asking once a minute while hidden');
+  assert.match(p.sign.textContent, /in 10 minutes/, 'it still counts down');
+  await p.back();
+  assert.equal(p.asked, asked + 1);
+  assert.equal(p.reloads, 0, 'the same town: nothing to load');
+  assert.match(p.sign.textContent, /in 10 minutes/);
+});
+
+test('a page that is left while it asks waits before loading the fresh town', async () => {
+  let answer = { ready: true, town: 1, in: MIN, every: 30 * MIN, maxHistory: 0 };
+  let leave = false;
+  const p = page(() => {
+    if (leave) p.away = true; // the answer comes after the tab was hidden
+    leave = false;
+    return answer;
+  });
+  await p.fresh.start();
+  answer = { ready: true, town: 2, in: 30 * MIN, every: 30 * MIN, maxHistory: 0 };
+  leave = true;
+  p.clock += MIN;
+  await p.fresh.tick();
+  assert.equal(p.reloads, 0);
+  assert.equal(p.waiting.length, 1);
+  await p.back();
+  assert.equal(p.reloads, 1);
 });

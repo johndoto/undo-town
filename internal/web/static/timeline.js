@@ -1,4 +1,5 @@
 // The slider under the town: what happened when, and which moment is in view.
+import { away } from './awake.js';
 import { BIG, el } from './feed.js';
 
 const PAUSE = 0.025; // how much of the width a long pause gets, however long it was
@@ -147,7 +148,9 @@ export class Timeline {
     });
     new ResizeObserver(() => this.draw()).observe(root);
     setInterval(() => document.hidden || this.draw(), 100);
-    setInterval(() => document.hidden || this.refresh(), 4000);
+    // Not while nobody is there (see awake.js): that would keep the public demo
+    // awake for nobody. It catches up within seconds of somebody coming back.
+    setInterval(() => away() || this.refresh(), 4000);
   }
 
   now() {

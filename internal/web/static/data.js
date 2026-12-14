@@ -1,6 +1,6 @@
 // The page's own copy of the tables, kept up to date by the live stream.
 
-import { whenSomebodyIsThere } from './awake.js';
+import { away, dozeOff, whenSomebodyIsThere } from './awake.js';
 
 // keyOf says what identifies a row. Roads have no id, only a place.
 export const keyOf = (table, row) => (table === 'roads' ? `${row.x},${row.y}` : row.id);
@@ -99,10 +99,17 @@ export function connect(on) {
     stream.addEventListener('bye', (e) => {
       stream.close();
       on.dozing?.();
-      whenSomebodyIsThere(listen, Number(e.data) || 0);
+      dozeOff(listen, Number(e.data) || 0);
     });
     stream.addEventListener('error', () => {
       on.lost();
+      // Nobody is there (a hidden tab, say, while the town starts afresh): try
+      // again once somebody is, rather than every few seconds for nobody.
+      if (away()) {
+        stream.close();
+        whenSomebodyIsThere(listen, 0);
+        return;
+      }
       // The browser reconnects by itself, unless it has given up.
       if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
     });

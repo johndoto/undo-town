@@ -1,7 +1,7 @@
 // The architecture page: the parts of Undo Town as signs on a patch of grass, joined
 // by roads, with the town's real changes travelling along them. What travels comes
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
-import { DOZING, whenSomebodyIsThere } from './awake.js';
+import { away, DOZING, dozeOff, whenSomebodyIsThere } from './awake.js';
 import { icon } from './feed.js';
 import { Flow, Headline, fitDiagram, kindOf, quietNews, youNote } from './flow.js';
 import { Fresh } from './fresh.js';
@@ -297,12 +297,18 @@ function listen() {
     stream.close();
     link = 'dozing';
     setStatus('dozing', DOZING);
-    whenSomebodyIsThere(listen, Number(e.data) || 0);
+    dozeOff(listen, Number(e.data) || 0);
   });
   stream.addEventListener('error', () => {
     link = 'lost';
     fresh.lost();
     setStatus('lost', fresh.resetting ? 'Making a fresh town' : 'Lost the recorder. Trying again.');
+    // Nobody is there: try again once somebody is (see data.js).
+    if (away()) {
+      stream.close();
+      whenSomebodyIsThere(listen, 0);
+      return;
+    }
     if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
   });
 }

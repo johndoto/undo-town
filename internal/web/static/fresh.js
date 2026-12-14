@@ -5,6 +5,12 @@
 // numbers start over in a new town, so nothing the page holds is any good then.
 //
 // Locally (docker compose up) there is no /api/fresh, and this does nothing.
+//
+// While nobody is there (the page is dozing or hidden, see awake.js) it asks
+// nothing and loads nothing: a page left open would otherwise load every new
+// town, open a live stream and wake the townsfolk for nobody. It keeps counting
+// down, and asks once somebody is back.
+import { away as nobodyThere, whenSomebodyIsThere } from './awake.js';
 
 const MINUTE = 60_000;
 
@@ -14,6 +20,7 @@ export function freshText({ left, maxHistory = 0 }) {
   const worst = ', so do your worst.';
   if (left < 0) return `The town starts afresh when its history passes ${Math.round(maxHistory / 1e6)} MB${worst}`;
   if (left <= 0) return 'Making a fresh town…';
+  if (left === Infinity) return 'Time for a fresh town. Move the mouse to see it.';
   if (left >= MINUTE) {
     const m = Math.round(left / MINUTE);
     return `The town starts afresh in ${m} minute${m === 1 ? '' : 's'}${worst}`;
@@ -29,11 +36,15 @@ function aboutText({ every, maxHistory }) {
 
 export class Fresh {
   // sign shows the time left (or null to show nothing). The rest is for tests.
-  constructor(sign, { now = Date.now, ask = askGate, reload = () => location.reload() } = {}) {
+  // away says nobody is there, and whenBack(then) calls then once somebody is.
+  constructor(sign, { now = Date.now, ask = askGate, reload = () => location.reload(), away = nobodyThere, whenBack = (then) => whenSomebodyIsThere(then, 0) } = {}) {
     this.sign = sign;
     this.now = now;
     this.ask = ask;
     this.reload = reload;
+    this.away = away;
+    this.whenBack = whenBack;
+    this.biding = false; // waiting for somebody, to ask then
     this.town = null; // which town this page shows
     this.deadline = null; // when it starts afresh, by this page's clock. null: never by time.
     this.asked = 0;
@@ -83,6 +94,7 @@ export class Fresh {
   }
 
   async check() {
+    if (this.away()) return this.later();
     if (this.checking) return;
     this.checking = true;
     try {
@@ -92,7 +104,9 @@ export class Fresh {
         this.moved = true; // there is a new town, maybe not live yet
         this.resetting = true;
         this.show();
-        if (a.ready) this.reload();
+        if (!a.ready) return;
+        if (this.away()) this.later(); // nobody left to see it while we asked
+        else this.reload();
         return;
       }
       this.take(a);
@@ -101,9 +115,20 @@ export class Fresh {
     }
   }
 
+  // later asks once somebody is there again.
+  later() {
+    if (this.biding) return;
+    this.biding = true;
+    this.whenBack(() => {
+      this.biding = false;
+      this.check();
+    });
+  }
+
   show() {
     if (!this.sign || !this.answer) return;
-    const left = this.resetting ? 0 : this.deadline === null ? -1 : Math.max(1, this.deadline - this.now());
+    // Infinity: the time is up, and the page waits for somebody to look.
+    const left = this.resetting ? (this.away() ? Infinity : 0) :this.deadline === null ? -1 : Math.max(1, this.deadline - this.now());
     this.sign.hidden = false;
     const text = freshText({ left, maxHistory: this.answer.maxHistory });
     if (this.sign.textContent !== text) this.sign.textContent = text;

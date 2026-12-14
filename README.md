@@ -472,16 +472,27 @@ them asleep. A pause that somebody chose with the button is left alone: only Res
 itself dozing (see `STREAM_IDLE`) has no stream open, so it counts as nobody. On the timeline, dozes are folded
 away like other quiet time; hovering one says "Townsfolk asleep, as nobody was watching". ([`internal/web/idle.go`](internal/web/idle.go))
 
+**A forgotten tab asks for nothing.** While a page is dozing, or its tab is hidden, it makes no requests by
+itself: no timeline every few seconds, no asking when the next fresh start is, and no loading the fresh town when
+the time is up. Loading it would open a live stream and wake the townsfolk for nobody, and any request keeps the
+container from sleeping. Instead the page keeps counting down, says "Time for a fresh town. Move the mouse to see
+it." once the time is up, and asks once somebody moves the mouse or comes back to the tab. A page somebody is using
+follows a fresh start by itself as before. ([`static/awake.js`](internal/web/static/awake.js))
+
 **Tests.** `TestTheTownStartsFreshAfterItsTime`, `TestTheTownStartsFreshSoonerWhenTheHistoryIsTooBig` and
 `TestAKeptTownKeepsItsAge` run the reset loop on real folders with a pretend clock. `TestTheTownsfolkDozeWhenNobodyWatchesAndWakeForAVisitor`
 opens and closes real live streams against pretend townsfolk, `TestDozing` (a Postgres test) checks the switch
-itself, and `internal/web/fresh_test.mjs` the page's countdown and how it follows the town. To see it all for real,
-start the image with short times and run `tools/freshcheck.mjs`, which checks with no page open, opens one in a
-headless browser, presses the red button, and waits for the fresh town:
+itself, `internal/web/fresh_test.mjs` the page's countdown, how it follows the town and that a dozing or hidden
+page asks nothing until somebody is there, and `internal/web/awake_test.mjs` when a page counts as nobody. To see it
+all for real, start the image with short times and run `tools/freshcheck.mjs`, which checks with no page open,
+opens one in a headless browser, presses the red button and keeps using the page until the fresh town is there.
+Then it leaves three tabs alone (the town, the town in a hidden tab, and the architecture page) through the next
+fresh start: they must ask for nothing, the fresh town's townsfolk must doze off on time, and a mouse move or showing
+the tab must bring each page into the fresh town. It takes a little over two `RESET_EVERY` periods:
 
 ```
-docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s undo-town-demo
-node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15
+docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s -e STREAM_IDLE=15s undo-town-demo
+node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15 --stream-idle 15
 ```
 
 ## Kill it, and measure it
