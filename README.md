@@ -123,6 +123,11 @@ are paused and nobody does anything, the page says it is waiting for changes; no
 Put it beside the town and press a disaster button to see it. What you did yourself, in psql, with a button or
 with Undo, keeps the words under the diagram until its dot has arrived, so the townsfolk don't talk over it.
 
+![The architecture page with the townsfolk paused, saying it is waiting for changes. "Demolish one house" tears down a house: a red dot with the house on it leaves "You", goes through Postgres, the change feed and the history files, and out of the live stream to the web page. Then Undo sends a green dot from the web page through "Undo and restore" to Postgres, and its record comes back round the same way: "An undo came back: Put back 8 Fern Road and its shop".](docs/flow.gif)
+
+*One house torn down, then one Undo, travelling the diagram with the townsfolk paused so nothing else gets in
+the way. Recorded on a real town by [`tools/flowclip.mjs`](tools/flowclip.mjs) ([sharper MP4](docs/flow.mp4)).*
+
 At the normal pace (one townsfolk change a second) every change gets its own dot. With `TOWN_RATE` turned up
 for a load test, more come than can be drawn, and the extra ones are only counted ("... more came too fast to
 draw"). `node tools/flowcheck.mjs` checks all of this on a running town, with one headless browser on each page:
@@ -487,8 +492,7 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Not done, or not checked
 
-- **The "how it works" page has no clip in this README yet,** only a picture. `tools/flowclip.mjs` records one.
-  On a phone the whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
+- **The "how it works" page is small on a phone.** The whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
   A short window shrinks it a little too (not below 70%), so the news under it stays in view; `tools/fitcheck.mjs`
   checks that at common window sizes.
 - **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
@@ -521,10 +525,11 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/shot.mjs` | Takes a picture of the page with a headless browser |
 | `tools/pictures.mjs` | Takes the pictures in this README on a running town: presses the red button, Undo, Pause and "Demolish one house" for real (`node tools/pictures.mjs docs`) |
 | `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
-| `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs flow.gif --mp4 flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
-| `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable (`node tools/fitcheck.mjs`) |
+| `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs docs/flow.gif --mp4 docs/flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
+| `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable, and that the diagram keeps its size when the signs' live lines get longer (`node tools/fitcheck.mjs`) |
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
-| `docs` | The clip and the pictures in this README |
+| `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
+| `docs` | The clips and the pictures in this README |
 
 ## Settings
 
@@ -539,10 +544,10 @@ The logic tests need only Go:
 go test ./...
 ```
 
-The undo bar and the slider have a few tests of their own, which need Node 22 or newer and no browser:
+The undo bar, the slider, the diagram's dots and the README's clips and pictures have a few tests of their own, which need Node 22 or newer and no browser:
 
 ```
-node --test "internal/web/*_test.mjs"
+node --test "internal/web/*_test.mjs" tools/docs_test.mjs
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and

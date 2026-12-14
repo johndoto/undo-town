@@ -23,13 +23,13 @@ already on the visitor's computer.
 
 ## Tools used to make the clip and the pictures
 
-The clip and pictures in `docs` show this project's own page, recorded on this project's own town. The pointer in
-the clip is drawn by `tools/clip.mjs`. These programs made them but aren't part of the project and aren't shipped with it:
+The clips and pictures in `docs` show this project's own page, recorded on this project's own town. The pointer in
+the town's clip is drawn by `tools/clip.mjs`. These programs made them but aren't part of the project and aren't shipped with it:
 
 | Tool | Licence | Used for |
 | --- | --- | --- |
-| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs`, `tools/flowclip.mjs`, `tools/encode.mjs`, `tools/fitcheck.mjs`, `tools/flowcheck.mjs` and the page's tests |
+| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs`, `tools/flowclip.mjs`, `tools/encode.mjs`, `tools/fitcheck.mjs`, `tools/flowcheck.mjs`, `tools/docs_test.mjs` and the page's tests |
 | A Chromium-based browser, headless | [Chromium](https://www.chromium.org): BSD 3-Clause | Draws the page for the pictures and the clip |
-| [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later (the builds used are GPL) | Turns the recorded frames into `undo.gif` and `undo.mp4` (and, with `flowclip.mjs`, a clip of the architecture page) |
+| [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later (the builds used are GPL) | Turns the recorded frames into `undo.gif` and `undo.mp4`, and (with `flowclip.mjs`) `flow.gif` and `flow.mp4`, the clip of the architecture page |
 
 The diagram in the README is written in [Mermaid](https://mermaid.js.org) (MIT), which GitHub draws.
