@@ -93,15 +93,24 @@ await sleep(Math.max(0, left - 20_000));
 await shot('fresh-3-soon.png');
 const soon = await page.evaluate(`document.getElementById('fresh').textContent`);
 check(/in \d+ seconds?\./.test(soon), `in the last minute it counts seconds: "${soon}"`);
-let sawMaking = false;
+// "Making a fresh town" may be up for only one /api/fresh round trip before the
+// page reloads, far too short to catch by asking every 250 ms. So the page
+// notes it itself, in sessionStorage, which outlives the reload.
+await page.evaluate(`(() => {
+  const note = () => {
+    const said = (document.getElementById('status')?.textContent ?? '') + (document.getElementById('fresh')?.textContent ?? '');
+    if (/fresh town/i.test(said)) sessionStorage.setItem('sawMaking', '1');
+  };
+  new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+  note();
+})()`);
 const reloaded = await until('the page loads the fresh town by itself', async () => {
-  const s = await page.evaluate(`JSON.stringify({ old: window.beforeFresh === true, status: document.getElementById('status')?.textContent ?? '', fresh: document.getElementById('fresh')?.textContent ?? '' })`).then(JSON.parse).catch(() => null);
-  if (s && /fresh town/i.test(s.status + s.fresh)) sawMaking = true;
+  const s = await page.evaluate(`JSON.stringify({ old: window.beforeFresh === true })`).then(JSON.parse).catch(() => null);
   return s && !s.old;
 }, left + 30_000);
 if (reloaded) {
   check(true, 'the page loaded the fresh town by itself');
-  check(sawMaking, 'meanwhile it said it was making a fresh town');
+  check((await page.evaluate(`sessionStorage.getItem('sawMaking')`)) === '1', 'meanwhile it said it was making a fresh town');
   await until('the fresh town is live on the page', () => page.evaluate(`document.getElementById('status').textContent === 'Recording'`), 10_000);
   await sleep(2000);
   await shot('fresh-4-after.png');
