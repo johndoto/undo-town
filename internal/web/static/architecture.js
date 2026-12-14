@@ -2,7 +2,7 @@
 // by roads, with the town's real changes travelling along them. What travels comes
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
 import { icon } from './feed.js';
-import { Flow, fitScale, kindOf, waitingText } from './flow.js';
+import { Flow, fitDiagram, kindOf, waitingText } from './flow.js';
 import { paint, TILE } from './ground.js';
 import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
 import { clockText } from './timeline.js';
@@ -316,14 +316,33 @@ nowLine('undo', 'Nothing undone yet');
 nowLine('you', 'Nothing by hand yet');
 nowLine('page', 'Waiting for the first change');
 // A window too narrow for the diagram shrinks it (down to half) rather than hiding
-// Postgres and the townsfolk off to the side.
+// Postgres and the townsfolk off to the side, and a window too short shrinks it a
+// little (see HEIGHT_FLOOR) so the legend and the news under it can still be seen.
 const scroller = diagram.parentElement;
+const main = scroller.parentElement;
+const foot = document.querySelector('.how-foot');
+// The news grows when its words wrap. Room is kept for the tallest it has been at
+// this width, so the diagram doesn't shrink and grow back with every line of news.
+let footRoom = { width: 0, height: 0 };
 function fit() {
   const pad = getComputedStyle(scroller);
-  const room = scroller.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
-  const s = fitScale(room, parseFloat(getComputedStyle(diagram).minWidth));
-  diagram.style.transform = s < 1 ? `scale(${s})` : '';
-  diagram.style.marginBottom = s < 1 ? `${-Math.floor(diagram.offsetHeight * (1 - s))}px` : '';
+  const box = getComputedStyle(main);
+  const width = document.documentElement.clientWidth;
+  if (footRoom.width !== width) footRoom = { width, height: 0 };
+  footRoom.height = Math.max(footRoom.height, foot.offsetHeight);
+  const top = scroller.getBoundingClientRect().top + scrollY + parseFloat(pad.paddingTop);
+  const under = parseFloat(pad.paddingBottom) + parseFloat(box.rowGap) + footRoom.height + parseFloat(box.paddingBottom);
+  const { scale, dx, scrolls } = fitDiagram({
+    roomW: scroller.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight),
+    roomH: document.documentElement.clientHeight - top - under,
+    width: diagram.offsetWidth,
+    height: diagram.offsetHeight,
+  });
+  diagram.style.transform = scale < 1 ? `translateX(${dx}px) scale(${scale})` : '';
+  diagram.style.marginBottom = scale < 1 ? `${-Math.floor(diagram.offsetHeight * (1 - scale))}px` : '';
+  // Shrunk to fit, there is nothing to the side to scroll to (the full-size box
+  // would still make room for it).
+  scroller.style.overflowX = scrolls ? '' : 'hidden';
 }
 layout();
 fit();
@@ -332,5 +351,7 @@ new ResizeObserver(() => {
   fit();
 }).observe(diagram);
 new ResizeObserver(() => fit()).observe(scroller);
+new ResizeObserver(() => fit()).observe(foot);
+addEventListener('resize', fit); // a window only made shorter resizes none of them
 listen();
 requestAnimationFrame(frame);

@@ -1,7 +1,7 @@
 // Tests of what travels the architecture page's diagram: node --test "internal/web/*_test.mjs"
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Flow, GAP, QUEUE, QUIET, ROUTES, fitScale, kindOf, waitingText } from './static/flow.js';
+import { Flow, GAP, QUEUE, QUIET, ROUTES, HEIGHT_FLOOR, fitDiagram, fitScale, kindOf, waitingText } from './static/flow.js';
 
 const change = (seq, more = {}) => ({ seq, kind: 'change', text: `change ${seq}`, time: 0, total: 1, ...more });
 
@@ -125,4 +125,29 @@ test('the diagram shrinks to fit a narrow window instead of hiding Postgres off 
   assert.equal(fitScale(605, 1100), 0.55, 'a phone: still the whole diagram, to be zoomed by hand');
   assert.equal(fitScale(300, 1100), 0.5, 'never smaller than half; below that it scrolls');
   assert.equal(fitScale(0, 1100), 1, 'not laid out yet: leave it alone');
+});
+
+test('in a laptop window the diagram shrinks by height too, so the news under it can be seen', () => {
+  // 1366x650: a diagram 1322 wide and 568 tall, with 470 px left for it once the
+  // header and the news have theirs. It used to stay full size and push the news off.
+  const laptop = fitDiagram({ roomW: 1322, roomH: 470, width: 1322, height: 568 });
+  assert.ok(laptop.scale < 1 && 568 * laptop.scale <= 470, `scale ${laptop.scale}`);
+  // Shrunk towards its left edge, it is moved back to the middle.
+  assert.equal(laptop.dx, Math.round((1322 - 1322 * laptop.scale) / 2));
+  assert.equal(laptop.scrolls, false);
+
+  const roomy = fitDiagram({ roomW: 1880, roomH: 900, width: 1500, height: 540 });
+  assert.deepEqual(roomy, { scale: 1, dx: 0, scrolls: false }, 'a big window: as it was');
+
+  // Narrow and short: whichever needs it smaller wins, and it is centred in the room.
+  const small = fitDiagram({ roomW: 956, roomH: 480, width: 1100, height: 600 });
+  assert.equal(small.scale, 0.8);
+  assert.equal(small.dx, Math.round((956 - 1100 * 0.8) / 2));
+  assert.equal(small.scrolls, false, 'shrunk to fit: nothing to scroll sideways to');
+
+  // A very short window doesn't shrink it past reading; the page scrolls instead.
+  assert.equal(fitDiagram({ roomW: 1322, roomH: 200, width: 1322, height: 568 }).scale, HEIGHT_FLOOR);
+  // A phone still scrolls sideways below half size.
+  assert.equal(fitDiagram({ roomW: 400, roomH: 900, width: 1100, height: 600 }).scrolls, true);
+  assert.deepEqual(fitDiagram({ roomW: 0, roomH: 0, width: 1100, height: 600 }), { scale: 1, dx: 0, scrolls: false }, 'not laid out yet');
 });

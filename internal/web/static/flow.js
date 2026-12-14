@@ -168,9 +168,26 @@ export function waitingText(quietFor, paused) {
 }
 
 // fitScale says how much to shrink a diagram that needs natural pixels to fit into
-// available ones: not at all if it fits, never below half (smaller can't be read even
-// when zoomed by hand, so it scrolls instead), and not at all before there is a size.
-export function fitScale(available, natural) {
+// available ones: not at all if it fits, never below floor (half by default: smaller
+// can't be read even when zoomed by hand, so it scrolls instead), and not at all
+// before there is a size.
+export function fitScale(available, natural, floor = 0.5) {
   if (!(available > 0) || available >= natural) return 1;
-  return Math.max(0.5, Math.floor((available / natural) * 1000) / 1000);
+  return Math.max(floor, Math.floor((available / natural) * 1000) / 1000);
+}
+
+// A short window shrinks the diagram only this far. Below it the page scrolls down,
+// because tiny words are worse than scrolling.
+export const HEIGHT_FLOOR = 0.7;
+
+// fitDiagram says how to show a diagram that is width x height at full size in a
+// room of roomW x roomH, so that it and the news under it fit in a laptop window:
+// scale, the smaller of what the width and the height allow; dx, how far to move it
+// right so it stays in the middle once shrunk (it shrinks towards its left edge, and
+// was centred at full size); and scrolls, whether it is still too wide for the room.
+export function fitDiagram({ roomW, roomH, width, height }) {
+  const scale = Math.min(fitScale(roomW, width), fitScale(roomH, height, HEIGHT_FLOOR));
+  const left = Math.max(0, (roomW - width) / 2);
+  const dx = Math.max(0, (roomW - width * scale) / 2) - left;
+  return { scale, dx: Math.round(dx), scrolls: roomW > 0 && width * scale > roomW + 0.5 };
 }
