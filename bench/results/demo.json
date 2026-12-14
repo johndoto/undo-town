@@ -1,0 +1,123 @@
+{
+  "when": "2026-12-14 16:00 UTC",
+  "machine": "Docker 29.10.1 (linux/amd64) on a Windows desktop PC",
+  "image": "undo-town-demo",
+  "imageMiB": 498.1787643432617,
+  "limits": "--memory 1g --cpus 0.25",
+  "starts": [
+    {
+      "first503": 197,
+      "live": 627,
+      "said": 424
+    },
+    {
+      "first503": 165,
+      "live": 582,
+      "said": 425
+    },
+    {
+      "first503": 129,
+      "live": 705,
+      "said": 561
+    }
+  ],
+  "idle": {
+    "seconds": 60,
+    "mem": {
+      "n": 29,
+      "median": 63.79296875,
+      "max": 68.99609375,
+      "min": 57.265625
+    },
+    "cpu": {
+      "n": 29,
+      "median": 1.9637289792337902,
+      "max": 4.569626240231851,
+      "min": 1.4670826990100658
+    },
+    "peakMiB": 135.43359375
+  },
+  "busy": {
+    "seconds": 60,
+    "disasters": 86,
+    "undos": 86,
+    "rewinds": 5053,
+    "errors": 0,
+    "streams": 5,
+    "mem": {
+      "n": 24,
+      "median": 75.689453125,
+      "max": 84.015625,
+      "min": 70.62890625
+    },
+    "cpu": {
+      "n": 24,
+      "median": 24.817414671096557,
+      "max": 26.108626877543138,
+      "min": 23.723135385037036
+    },
+    "peakMiB": 135.43359375
+  },
+  "processes": [
+    {
+      "rss": 23.05859375,
+      "what": "/usr/local/bin/undo-town record"
+    },
+    {
+      "rss": 22.33203125,
+      "what": "postgres -D /town/live/pg"
+    },
+    {
+      "rss": 20.57421875,
+      "what": "undo-town demo"
+    },
+    {
+      "rss": 18.30859375,
+      "what": "postgres: town town [local] idle"
+    },
+    {
+      "rss": 15.453125,
+      "what": "/usr/local/bin/undo-town simulate"
+    },
+    {
+      "rss": 14.26953125,
+      "what": "postgres: walsender town town [local] START_REPLICATION"
+    },
+    {
+      "rss": 14.078125,
+      "what": "postgres: town town [local] idle"
+    },
+    {
+      "rss": 8.3984375,
+      "what": "postgres: io worker 0"
+    },
+    {
+      "rss": 7.9921875,
+      "what": "postgres: autovacuum launcher"
+    },
+    {
+      "rss": 7.24609375,
+      "what": "postgres: logical replication launcher"
+    },
+    {
+      "rss": 6.890625,
+      "what": "postgres: walwriter"
+    },
+    {
+      "rss": 6.31640625,
+      "what": "postgres: background writer"
+    },
+    {
+      "rss": 5.76171875,
+      "what": "postgres: io worker 1"
+    },
+    {
+      "rss": 5.0546875,
+      "what": "postgres: checkpointer"
+    },
+    {
+      "rss": 4.9921875,
+      "what": "postgres: io worker 2"
+    }
+  ]
+}

@@ -41,25 +41,12 @@ func socketURL(socket string) string {
 	return "postgres://town@/town?host=" + url.QueryEscape(socket)
 }
 
-// runDemo is process 1 of the demo image. It copies the baked town if there is
-// no live one yet, opens the front door, and supervises Postgres, the recorder
+// runDemo is process 1 of the demo image. It opens the front door, copies the
+// baked town if there is no live one yet, and supervises Postgres, the recorder
 // and the townsfolk.
 func runDemo(ctx context.Context, log *slog.Logger) error {
 	_, fresh, live, socket := demoPaths()
 	began := time.Now()
-	if _, err := os.Stat(live); errors.Is(err, fs.ErrNotExist) {
-		// cp keeps owners and modes, and Postgres insists on its own.
-		tmp := live + ".copying"
-		os.RemoveAll(tmp)
-		if out, err := exec.Command("cp", "-a", fresh, tmp).CombinedOutput(); err != nil {
-			return fmt.Errorf("copying the baked town: %v: %s", err, out)
-		}
-		if err := os.Rename(tmp, live); err != nil {
-			return err
-		}
-		log.Info("copied the baked town", "took", time.Since(began).Round(time.Millisecond))
-	}
-
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -71,6 +58,7 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 		"ADDR="+recorderAddr,
 	)
 	gate := demo.NewGate(&url.URL{Scheme: "http", Host: recorderAddr})
+	gate.SetReady(false, "copying the baked town")
 	addr := ":" + env("PORT", "8080")
 
 	var wasOK bool
@@ -108,20 +96,45 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 			},
 		},
 	}
-	// The front door closes when ctx ends, or at once if the port is taken.
-	// Either way everything is then stopped in order, and only after that does
-	// this (process 1) end: its end would kill Postgres mid-step.
+	// The front door opens first, so /healthz answers 503 from the start. It
+	// closes when ctx ends, or at once if the port is taken. Either way
+	// everything is then stopped in order, and only after that does this
+	// (process 1) end: its end would kill Postgres mid-step.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- web.Serve(ctx, addr, gate) }()
+	log.Info("the front door is open", "address", addr)
+	if err := copyBaked(fresh, live); err != nil {
+		cancel()
+		<-served
+		return err
+	}
+	log.Info("the baked town is in place", "after", time.Since(began).Round(time.Millisecond))
 	supervised := make(chan error, 1)
 	go func() { supervised <- sup.Run(ctx) }()
-	log.Info("the front door is open", "address", addr)
-	err = web.Serve(ctx, addr, gate)
+	err = <-served
 	cancel()
 	if serr := <-supervised; err == nil {
 		err = serr
 	}
 	return err
+}
+
+// copyBaked copies the town baked into the image to where it runs, unless
+// there is a live town already (a container started again keeps its own).
+func copyBaked(fresh, live string) error {
+	if _, err := os.Stat(live); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// cp keeps owners and modes, and Postgres insists on its own. Copied under
+	// another name first, so a half copy is never taken for a town.
+	tmp := live + ".copying"
+	os.RemoveAll(tmp)
+	if out, err := exec.Command("cp", "-a", fresh, tmp).CombinedOutput(); err != nil {
+		return fmt.Errorf("copying the baked town: %v: %s", err, out)
+	}
+	return os.Rename(tmp, live)
 }
 
 func httpReady(u string) func(ctx context.Context) error {

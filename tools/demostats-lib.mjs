@@ -52,7 +52,7 @@ export function report(r) {
     '',
     '## Memory',
     '',
-    'Read from the container\'s cgroup every 2 s. Memory is counted the way `docker stats` counts it: all the',
+    'Read from the container\'s cgroup about every 2 s. Memory is counted the way `docker stats` counts it: all the',
     'container\'s memory minus the file cache the kernel can drop at once. CPU is the share of one CPU used',
     'between two readings; the container may use 25%. "Peak" is the cgroup\'s own highest mark (memory.peak) since',
     'the container started, file cache included, so it is always the larger figure.',

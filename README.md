@@ -17,7 +17,8 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
-[pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) ·
+[one container](#the-town-in-one-container) · [kill it, and measure it](#kill-it-and-measure-it) ·
 [try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
 [not done, or not checked](#not-done-or-not-checked)
 
@@ -345,6 +346,57 @@ See what's in the files, without the page or the database:
 docker compose exec recorder undo-town history -last 10 -v
 ```
 
+## The town in one container
+
+`docker compose up` runs Postgres, the recorder and the townsfolk as three containers. For a small machine
+that can only run one container (a quarter of a CPU, 1 GiB of memory, a disk that starts empty), there is a
+second way, `Dockerfile.demo`. It builds one image with all three inside:
+
+```
+docker build -f Dockerfile.demo -t undo-town-demo .
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 undo-town-demo
+```
+
+Open <http://127.0.0.1:8080>. It is the same town with the same page, disasters and Undo. Typing SQL by hand
+works too, with `docker exec -it <container> psql` (the container's name or id is in `docker ps`), and the
+page says so.
+
+**What is inside.** Process 1 is `undo-town demo`, a small supervisor written for this project
+([`internal/demo`](internal/demo)). It starts Postgres 18, waits until Postgres says it is ready, then starts
+the recorder and, once the recorder is following the change feed, the townsfolk. It starts again any of them that
+ends, stops them in reverse order on `docker stop` (so Postgres can finish with a clean checkpoint), and, as
+process 1 has to, collects ended processes so none stay behind as zombies. Everything runs as the user
+`town` (uid 10001), not root. Postgres has no network port at all: it listens only on a Unix socket inside the
+container (`demo/postgresql.conf`), and logging in over TCP is refused even if a port is ever switched on.
+
+**Ready in under a second, on the machine it was measured on.** The town is baked into the image while it is built (`demo/bake.sh`): `initdb`,
+the tables and their first inhabitants, the replication slot and the recorder's first snapshot. A new
+container copies that baked town (about 47 MB) and carries on from it, so it doesn't wait for any of those steps.
+
+**`GET /healthz`** is answered by the supervisor's own front door on port 8080 from its first moment. It says
+`503` with the reason until Postgres is ready, the recorder is recording and the townsfolk are running, then
+`200`. Meanwhile every other page gets a small "Undo Town is waking up" page that tries again by itself. After
+that the front door hands every request to the recorder, which listens on 127.0.0.1:8091 inside the container.
+It keeps checking every second, and answers 503 again while one of the three is down. The recorder has a `/healthz` of
+its own too (200 while it follows the change feed), also under Compose.
+
+**Measured** by `node tools/demostats.mjs` on Docker on a Windows desktop PC, with the image started with only
+`--memory 1g --cpus 0.25` and `-p`. Full report: [`bench/results/demo.md`](bench/results/demo.md).
+
+| | |
+| --- | --- |
+| Startup: `docker start` of a new container until `/healthz` says 200 | 0.63 s (median of 3 cold starts; slowest 0.70 s). The first 503 came after 0.17 s |
+| Idle memory: townsfolk at their usual pace, nobody watching | 64 MiB (median), 69 MiB at most |
+| Busy memory: 5 open pages, a disaster and its Undo back to back, 2 visitors dragging the slider | 76 MiB (median), 84 MiB at most, using the whole quarter CPU |
+
+Memory is counted the way `docker stats` counts it. The cgroup's own peak since the start, file cache included, was 135 MiB.
+The busy minute got through 86 disasters, 86 undos and 5,053 rewinds without a failed request. The script
+builds the image, starts its own container (`undo-town-demostats`, port 8080), really presses the disasters in
+it, and removes it at the end. `--runs`, `--idle` and `--busy` change how long it takes.
+
+**For now this is still the local demo.** Like the Compose town, the page answers only to 127.0.0.1 and
+`localhost`, and has no limits for strangers. A public mode for a website is planned and isn't built yet.
+
 ## Kill it, and measure it
 
 Two commands put the promises to the test. Each starts with a fresh database of its own, apart from the
@@ -521,7 +573,9 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/undo` | Takes back one transaction and keeps what came after it, and puts back a row or a table |
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk, their pause switch and the disasters |
-| `internal/web` | The page, the live stream and `/metrics` for Prometheus |
+| `internal/web` | The page, the live stream, `/healthz` and `/metrics` for Prometheus |
+| `internal/demo`, `cmd/undo-town/demo.go` | The one-container demo: the supervisor, its front door with `/healthz`, and baking the town |
+| `Dockerfile.demo`, `demo` | The one-container image, its Postgres settings and the script that bakes the town into it |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
 | `tools/shot.mjs` | Takes a picture of the page with a headless browser |
@@ -530,6 +584,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs docs/flow.gif --mp4 docs/flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
 | `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable, and that the diagram keeps its size when the signs' live lines get longer (`node tools/fitcheck.mjs`) |
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
+| `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`) |
 | `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
 | `docs` | The clips and the pictures in this README |
 
@@ -537,6 +592,9 @@ long that Postgres gives up keeping its log (512 MB here).
 
 `TOWN_RATE` is the number of transactions per second in town. It is 1 unless you set it, for example
 with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; docker compose up`).
+
+The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
+(8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
 
 ## Tests
 
@@ -549,7 +607,7 @@ go test ./...
 The undo bar, the slider, the diagram's dots and the README's clips and pictures have a few tests of their own, which need Node 22 or newer and no browser:
 
 ```
-node --test "internal/web/*_test.mjs" tools/docs_test.mjs
+node --test "internal/web/*_test.mjs" tools/docs_test.mjs tools/demostats_test.mjs
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and

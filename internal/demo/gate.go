@@ -97,9 +97,9 @@ const wakingPage = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Undo Town is waking up</title>
 <style>
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #2b3a2f; color: #f4ead2;
-  font: 18px/1.5 ui-monospace, Consolas, monospace; text-align: center; }
-p { margin: .4em; } small { opacity: .7; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #33273a; color: #fbf3df;
+  font: 18px/1.4 ui-rounded, "Segoe UI", system-ui, sans-serif; text-align: center; }
+p { margin: .4em; } small { color: #cdbccb; font-size: 15px; }
 </style></head>
 <body><div><p>Undo Town is waking up&hellip;</p><p><small>The townsfolk are putting the kettle on. This page tries again by itself. %s</small></p></div></body></html>
 `

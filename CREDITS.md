@@ -17,7 +17,7 @@ already on the visitor's computer.
 
 | Image | Licence of the main software |
 | --- | --- |
-| [postgres](https://hub.docker.com/_/postgres) | PostgreSQL Licence |
+| [postgres](https://hub.docker.com/_/postgres), also the base of the one-container image (`Dockerfile.demo`) | PostgreSQL Licence |
 | [golang](https://hub.docker.com/_/golang), only to build, test and measure | BSD 3-Clause |
 | [alpine](https://hub.docker.com/_/alpine) | Various open source licences, per package |
 
@@ -28,7 +28,7 @@ the town's clip is drawn by `tools/clip.mjs`. These programs made them but aren'
 
 | Tool | Licence | Used for |
 | --- | --- | --- |
-| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs`, `tools/flowclip.mjs`, `tools/encode.mjs`, `tools/fitcheck.mjs`, `tools/flowcheck.mjs`, `tools/docs_test.mjs` and the page's tests |
+| [Node.js](https://nodejs.org) | MIT | Runs `tools/shot.mjs`, `tools/pictures.mjs`, `tools/clip.mjs`, `tools/flowclip.mjs`, `tools/encode.mjs`, `tools/fitcheck.mjs`, `tools/flowcheck.mjs`, `tools/demostats.mjs`, `tools/docs_test.mjs` and the page's tests |
 | A Chromium-based browser, headless | [Chromium](https://www.chromium.org): BSD 3-Clause | Draws the page for the pictures and the clip |
 | [FFmpeg](https://ffmpeg.org) | LGPL 2.1 or later (the builds used are GPL) | Turns the recorded frames into `undo.gif` and `undo.mp4`, and (with `flowclip.mjs`) `flow.gif` and `flow.mp4`, the clip of the architecture page |
 
