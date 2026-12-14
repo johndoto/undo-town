@@ -415,6 +415,7 @@ docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BE
 | `RESET_EVERY` | How long a town lives before it starts afresh: `30m` in public mode unless set, at least `10s`, or `0` for never. Unset without public mode: never |
 | `RESET_HISTORY_MB` | Start afresh sooner once the history passes this many MB (a million bytes): `64` in public mode unless set, or `0` for no limit |
 | `IDLE_PAUSE` | How long the townsfolk go on with no page open before they doze off: `1m` unless set, or `0` for never. Public mode only |
+| `BASE_PATH` | The path the town lives under, such as `/undo-town/`. Unset: `/`. See [Under a base path](#under-a-base-path) |
 
 What public mode changes, and why ([`internal/web/public.go`](internal/web/public.go)):
 
@@ -493,6 +494,44 @@ the tab must bring each page into the fresh town. It takes a little over two `RE
 ```
 docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s -e STREAM_IDLE=15s undo-town-demo
 node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15 --stream-idle 15
+```
+
+### Under a base path
+
+The town can live under a path of a bigger website, such as `https://example.org/undo-town/`, as well as at `/`.
+Set `BASE_PATH` on the one-container image:
+
+```
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BASE_PATH=/undo-town/ undo-town-demo
+```
+
+Then everything is under `/undo-town/`: the town page, the architecture page (`/undo-town/architecture`), their
+scripts, styles and pictures, every API call (`/undo-town/api/...`), the live streams (`/undo-town/api/events`),
+`/undo-town/api/fresh` and `/undo-town/healthz`. `/undo-town` without its last slash leads to `/undo-town/`, and
+any other path is a 404, with one exception: `/healthz` also answers at the root, so a health check doesn't
+need to know the base. A proxy or Worker in front should pass the path on as it is, base and all. With
+`BASE_PATH` unset, the same image works at `/` as before.
+
+The base may have several parts (`/demos/undo-town/`) made of letters, digits and `- . _ ~`; a missing first or last
+slash is added. Anything else stops the container at once with a sentence saying so. In Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` before `docker run`, or Git Bash turns `/undo-town/` into a Windows path on its way in.
+
+**How.** Only the server knows the base. The pages ask for everything with relative URLs (`api/state`, not
+`/api/state`), so the browser puts the base in front by itself. The front door takes the base off again before it
+looks at the path, so the recorder behind it, and all its routes, stay exactly as they are at `/`
+([`internal/basepath`](internal/basepath/basepath.go)). `undo-town record` reads `BASE_PATH` too, if you run the
+recorder on its own; `compose.yaml` doesn't pass it on, so `docker compose up` is always at `/`.
+
+**Tests.** `TestThePagesAskWithRelativeURLs` fails if any page, script or style names a path from the root, which
+would skip the base. `TestEverythingLivesUnderTheBasePath` asks for every kind of route under a base, locally and in
+public mode, and `TestTheGateUnderABasePath` does the same for the front door. For real, `tools/basecheck.mjs`
+opens the town in a headless browser, presses the red button and Undo, steps the slider back to the red button and
+returns to Live, and follows "How it works" and "Back to the town", while it watches every request the browser
+makes: each must stay under the base and be answered, and the live stream must open on both pages:
+
+```
+docker run --rm -d --name undo-town-base -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e BASE_PATH=/undo-town/ undo-town-demo
+node tools/basecheck.mjs --url http://127.0.0.1:8099/undo-town/
 ```
 
 ## Kill it, and measure it
@@ -673,6 +712,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/town` | The tables, the first inhabitants, the townsfolk, their pause switch and the disasters |
 | `internal/web` | The page, the live stream, `/healthz`, `/metrics` for Prometheus, and the rules of public mode (`public.go`) |
 | `internal/demo`, `cmd/undo-town/demo.go` | The one-container demo: the supervisor, its front door with `/healthz`, and baking the town |
+| `internal/basepath` | Serving everything under a base path such as `/undo-town/` |
 | `Dockerfile.demo`, `demo` | The one-container image, its Postgres settings and the script that bakes the town into it |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
@@ -684,6 +724,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
 | `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`) |
 | `tools/freshcheck.mjs` | Checks the public demo's fresh starts and its dozing townsfolk in a headless browser (see [Fresh every half hour](#fresh-every-half-hour-asleep-when-nobody-watches)) |
+| `tools/basecheck.mjs` | Checks a town under its base path in a headless browser: disaster, Undo, the slider and both pages, with every request under the base (see [Under a base path](#under-a-base-path)) |
 | `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
 | `docs` | The clips and the pictures in this README |
 
@@ -694,8 +735,8 @@ with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; dock
 
 The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
 (8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
-`PUBLIC_MODE`, `BEHIND_PROXY`, `STREAM_IDLE`, `RESET_EVERY`, `RESET_HISTORY_MB` and `IDLE_PAUSE` are for running it
-on a website: see [Public mode](#public-mode).
+`PUBLIC_MODE`, `BEHIND_PROXY`, `STREAM_IDLE`, `RESET_EVERY`, `RESET_HISTORY_MB`, `IDLE_PAUSE` and `BASE_PATH` are for
+running it on a website: see [Public mode](#public-mode) and [Under a base path](#under-a-base-path).
 
 ## Tests
 
