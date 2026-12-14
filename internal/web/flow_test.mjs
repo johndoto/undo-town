@@ -1,7 +1,7 @@
 // Tests of what travels the architecture page's diagram: node --test "internal/web/*_test.mjs"
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Flow, GAP, QUEUE, QUIET, ROUTES, HEIGHT_FLOOR, fitDiagram, fitScale, kindOf, waitingText } from './static/flow.js';
+import { Flow, GAP, HOLD, Headline, QUEUE, QUIET, ROUTES, HEIGHT_FLOOR, fitDiagram, fitScale, kindOf, waitingText } from './static/flow.js';
 
 const change = (seq, more = {}) => ({ seq, kind: 'change', text: `change ${seq}`, time: 0, total: 1, ...more });
 
@@ -150,4 +150,23 @@ test('in a laptop window the diagram shrinks by height too, so the news under it
   // A phone still scrolls sideways below half size.
   assert.equal(fitDiagram({ roomW: 400, roomH: 900, width: 1100, height: 600 }).scrolls, true);
   assert.deepEqual(fitDiagram({ roomW: 0, roomH: 0, width: 1100, height: 600 }), { scale: 1, dx: 0, scrolls: false }, 'not laid out yet');
+});
+
+test("the visitor's own change keeps the news until it has arrived, and townsfolk chatter waits", () => {
+  const head = new Headline();
+  const folk = (id) => ({ id, kind: 'townsfolk' });
+  assert.equal(head.offer(folk(1), 0), true, 'with nothing told yet, anything is news');
+  assert.equal(head.offer(folk(2), 100), true, 'townsfolk news follows townsfolk news');
+  const mine = { id: 3, kind: 'hand' };
+  assert.equal(head.offer(mine, 200), true, 'a psql change takes the news at once');
+  assert.equal(head.offer(folk(4), 900), false, 'not while it is still on its way');
+  head.arrived(folk(2), 1000);
+  assert.equal(head.offer(folk(5), 4000), false, 'another dot arriving changes nothing');
+  head.arrived(mine, 5000);
+  assert.equal(head.offer(folk(6), 5000 + HOLD - 1), false, 'it stays a moment after it has arrived');
+  assert.equal(head.offer(folk(7), 5000 + HOLD), true, 'then the townsfolk have the news again');
+  const undo = { id: 8, kind: 'undo' };
+  assert.equal(head.offer(undo, 9000), true, 'Undo takes the news from the townsfolk');
+  assert.equal(head.offer({ id: 9, kind: 'back' }, 9500), true, "the visitor's own news can follow their own news");
+  assert.equal(head.offer(folk(10), 9500 + 60_000), true, 'a dot that never arrives lets go in the end');
 });

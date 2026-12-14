@@ -191,3 +191,33 @@ export function fitDiagram({ roomW, roomH, width, height }) {
   const dx = Math.max(0, (roomW - width * scale) / 2) - left;
   return { scale, dx: Math.round(dx), scrolls: roomW > 0 && width * scale > roomW + 0.5 };
 }
+
+// A change the visitor made (in psql, with a disaster button, or by pressing Undo)
+// keeps the words under the diagram until its dot has arrived, and for HOLD after,
+// so that the townsfolk's ordinary life doesn't talk over it.
+export const HOLD = 2500;
+const MINE = new Set(['hand', 'undo', 'back', 'rewind']);
+const LET_GO = 30_000; // a dot of theirs that never arrives holds the news no longer than this
+
+export class Headline {
+  constructor() {
+    this.dot = null; // the dot whose news is showing
+    this.told = 0; // when it was told
+    this.done = null; // when it arrived, or null
+  }
+
+  // offer is told each dot as it sets off, and says whether to put it into words.
+  offer(dot, now) {
+    const held = this.dot && MINE.has(this.dot.kind) && (this.done === null ? now - this.told < LET_GO : now - this.done < HOLD);
+    if (held && !MINE.has(dot.kind)) return false;
+    this.dot = dot;
+    this.told = now;
+    this.done = null;
+    return true;
+  }
+
+  // arrived is told each dot that reaches its last stop.
+  arrived(dot, now) {
+    if (this.dot && dot.id === this.dot.id && this.done === null) this.done = now;
+  }
+}

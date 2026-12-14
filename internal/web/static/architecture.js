@@ -2,7 +2,7 @@
 // by roads, with the town's real changes travelling along them. What travels comes
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
 import { icon } from './feed.js';
-import { Flow, fitDiagram, kindOf, waitingText } from './flow.js';
+import { Flow, Headline, fitDiagram, kindOf, waitingText } from './flow.js';
 import { paint, TILE } from './ground.js';
 import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
 import { clockText } from './timeline.js';
@@ -132,7 +132,7 @@ function setOff(dot, now) {
   let length = 0;
   const marks = road.map((p, i) => (length += i ? Math.abs(p.x - road[i - 1].x) + Math.abs(p.y - road[i - 1].y) : 0));
   moving.push({ dot, road, marks, length, began: now, passed: -1 });
-  news(dot);
+  if (headline.offer(dot, now)) news(dot);
 }
 
 function where({ road, marks }, d) {
@@ -155,6 +155,8 @@ function light(stop, kind) {
 function reached(stop, m) {
   const { dot } = m;
   light(stop, dot.kind);
+  // For tools/flowcheck.mjs, which checks that every change makes the whole trip.
+  diagram.dispatchEvent(new CustomEvent('reached', { detail: { stop, kind: dot.kind, seq: dot.record?.seq ?? dot.seq ?? 0 } }));
   if (stop === 'page' && dot.text) nowLine('page', `${dot.kind === 'rewind' ? 'Showed the past' : 'Just now'}: ${dot.text}`);
   if (stop === 'you' && dot.text) nowLine('you', `Last: ${dot.text}`);
 }
@@ -176,6 +178,7 @@ function frame(now) {
     if (d >= m.length) {
       moving.splice(moving.indexOf(m), 1);
       flow.arrived(m.dot, now);
+      headline.arrived(m.dot, now);
       continue;
     }
     // A short trail, then the dot itself, on the grid of the art.
@@ -217,6 +220,7 @@ const WHAT = {
   rewind: (t) => [`The slider looked back${t ? ` to: ${t}` : ''}.`, 'A past moment is rebuilt from a snapshot and the history files. The live database is never asked.'],
   note: (t) => [`${t}.`, 'The recorder notes this down in the history files too.'],
 };
+const headline = new Headline(); // whose news it is: the visitor's own change comes first
 let told = null; // the newest dot put into words
 function news(dot) {
   told = { dot, at: Date.now() };
