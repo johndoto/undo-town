@@ -34,8 +34,8 @@ func TestResetsFromEnv(t *testing.T) {
 		bad    bool
 	}{
 		{"off when not public", false, env(), Resets{}, false},
-		{"public defaults", true, env(), Resets{Every: 30 * time.Minute, MaxHistory: 64 << 20}, false},
-		{"set by hand", true, env("RESET_EVERY", "5m", "RESET_HISTORY_MB", "8"), Resets{Every: 5 * time.Minute, MaxHistory: 8 << 20}, false},
+		{"public defaults", true, env(), Resets{Every: 30 * time.Minute, MaxHistory: 64_000_000}, false},
+		{"set by hand", true, env("RESET_EVERY", "5m", "RESET_HISTORY_MB", "8"), Resets{Every: 5 * time.Minute, MaxHistory: 8_000_000}, false},
 		{"switched off", true, env("RESET_EVERY", "0", "RESET_HISTORY_MB", "0"), Resets{}, false},
 		{"asked for without public mode", false, env("RESET_EVERY", "1h"), Resets{Every: time.Hour}, false},
 		{"too often", true, env("RESET_EVERY", "1s"), Resets{}, true},

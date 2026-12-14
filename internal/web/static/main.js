@@ -1,6 +1,7 @@
 import { DOZING } from './awake.js';
 import { applyRecord, connect, rowsThatDiffer, tablesOf } from './data.js';
 import { el, Feed } from './feed.js';
+import { Fresh } from './fresh.js';
 import { NOTHING, Oops, strike } from './oops.js';
 import { Rewind } from './rewind.js';
 import { atHour, Scene } from './scene.js';
@@ -18,6 +19,9 @@ const hour = new URLSearchParams(location.search).get('hour');
 scene.clock = () => (hour !== null ? atHour(Number(hour) || 0) : (rewind.past?.time ?? Date.now()));
 // Undoing happens in the live town, so that is where to watch it.
 const oops = new Oops($('oops'), () => rewind.live());
+// The public demo starts afresh now and then; this says when, and follows.
+const fresh = new Fresh($('fresh'));
+fresh.start();
 const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text), open: openStory });
 let tables = {}; // the live town, also while looking at the past
 let inView = tables; // the town in the picture
@@ -25,8 +29,8 @@ let newest = 0; // the last record we have heard of
 let opened = false;
 
 connect({
-  async load(fresh, seq) {
-    tables = fresh;
+  async load(loaded, seq) {
+    tables = loaded;
     newest = seq;
     if (!rewind.past) {
       inView = tables;
@@ -52,10 +56,15 @@ connect({
     oops.hear(record);
   },
   stats(s) {
+    fresh.found();
     showStats(s);
     townsfolk.hear(s.townsfolk);
   },
-  lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
+  lost() {
+    fresh.lost();
+    if (fresh.resetting) setStatus('starting', 'Making a fresh town');
+    else setStatus('lost', 'Lost the recorder. Trying again.');
+  },
   dozing: () => setStatus('dozing', DOZING),
 });
 

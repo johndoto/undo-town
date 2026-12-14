@@ -52,8 +52,8 @@ export class Townsfolk {
 
   set(state) {
     const was = this.state;
-    this.state = { paused: Boolean(state.paused), since: state.since ?? 0 };
-    if (was && was.paused === this.state.paused && was.since === this.state.since) return;
+    this.state = { paused: Boolean(state.paused), since: state.since ?? 0, asleep: Boolean(state.asleep) };
+    if (was && was.paused === this.state.paused && was.since === this.state.since && was.asleep === this.state.asleep) return;
     this.show();
     this.on.changed(this.state);
   }
@@ -71,7 +71,10 @@ export class Townsfolk {
       ? 'Let ordinary life go on again'
       : 'Stop ordinary life for a while. Nothing happens in town until you press Resume, but whatever you do yourself, here or in psql, still goes on record and can be undone.';
     sign.hidden = !paused;
-    if (paused) {
+    if (paused && state.asleep) {
+      // The public demo: they dozed off while no page was open, and wake when one is.
+      sign.replaceChildren(el('b', { textContent: `Asleep since ${clockText(state.since)}` }), el('span', { textContent: 'Nobody was watching. They wake up now you are.' }));
+    } else if (paused) {
       sign.replaceChildren(el('b', { textContent: `Paused since ${clockText(state.since)}` }), el('span', { textContent: 'Your own changes still go on record.' }));
     }
   }

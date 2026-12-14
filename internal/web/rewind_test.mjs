@@ -62,6 +62,13 @@ test('what is paused under the pointer', () => {
   assert.equal(pausedAt(paused, 8000, 129_000), 'Townsfolk paused, 2 minutes so far');
   assert.equal(pausedAt([[0, 400]], 200, 9000), 'Townsfolk paused for a moment');
   assert.equal(pausedAt(paused, 3000, 9000), '');
+  assert.equal(pausedAt([[1000, 61_000, 1]], 1500, 99_000), 'Townsfolk asleep for 1 minute, as nobody was watching');
+  assert.equal(pausedAt([[1000, 0, 1]], 1500, 61_000), 'Townsfolk asleep, as nobody is watching');
+});
+
+test('a doze is folded like any quiet time', () => {
+  const M = 60_000;
+  assert.deepEqual(unfold([[10 * M, 30 * M]], [[12 * M, 18 * M, 1]], 40 * M), [[10 * M, 30 * M]]);
 });
 
 test('how long ago', () => {

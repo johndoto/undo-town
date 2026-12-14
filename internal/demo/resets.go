@@ -27,12 +27,12 @@ type Resets struct {
 func (r Resets) On() bool { return r.Every > 0 || r.MaxHistory > 0 }
 
 // ResetsFromEnv reads RESET_EVERY (a time such as 30m, or 0 for never) and
-// RESET_HISTORY_MB (a size in MiB, or 0 for no limit). In public mode they are
+// RESET_HISTORY_MB (a size in MB, a million bytes, as the page counts them, or 0 for no limit). In public mode they are
 // 30m and 64 unless set; otherwise unset means never.
 func ResetsFromEnv(getenv func(string) string, public bool) (Resets, error) {
 	var r Resets
 	if public {
-		r = Resets{Every: 30 * time.Minute, MaxHistory: 64 << 20}
+		r = Resets{Every: 30 * time.Minute, MaxHistory: 64_000_000}
 	}
 	if v := strings.TrimSpace(getenv("RESET_EVERY")); v != "" {
 		d, err := time.ParseDuration(v)
@@ -47,9 +47,9 @@ func ResetsFromEnv(getenv func(string) string, public bool) (Resets, error) {
 	if v := strings.TrimSpace(getenv("RESET_HISTORY_MB")); v != "" {
 		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil || n < 0 {
-			return Resets{}, fmt.Errorf("RESET_HISTORY_MB should be a whole number of MiB, or 0 for no limit, not %q", v)
+			return Resets{}, fmt.Errorf("RESET_HISTORY_MB should be a whole number of MB, or 0 for no limit, not %q", v)
 		}
-		r.MaxHistory = n << 20
+		r.MaxHistory = n * 1_000_000
 	}
 	return r, nil
 }

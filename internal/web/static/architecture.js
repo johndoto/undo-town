@@ -4,6 +4,7 @@
 import { DOZING, whenSomebodyIsThere } from './awake.js';
 import { icon } from './feed.js';
 import { Flow, Headline, fitDiagram, kindOf, quietNews, youNote } from './flow.js';
+import { Fresh } from './fresh.js';
 import { paint, TILE } from './ground.js';
 import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
 import { clockText } from './timeline.js';
@@ -257,6 +258,11 @@ setInterval(() => {
 
 // --- The stream ---
 
+// The public demo starts its town afresh now and then. This page shows no time
+// for it, but follows the town into its next life by loading again.
+const fresh = new Fresh(null);
+fresh.start();
+
 function listen() {
   const stream = new EventSource('/api/events?after=now&diagram=1');
   stream.addEventListener('record', (e) => {
@@ -283,6 +289,7 @@ function listen() {
     }
   });
   stream.addEventListener('stats', (e) => {
+    fresh.found();
     link = 'open';
     stats(JSON.parse(e.data));
   });
@@ -294,7 +301,8 @@ function listen() {
   });
   stream.addEventListener('error', () => {
     link = 'lost';
-    setStatus('lost', 'Lost the recorder. Trying again.');
+    fresh.lost();
+    setStatus('lost', fresh.resetting ? 'Making a fresh town' : 'Lost the recorder. Trying again.');
     if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
   });
 }

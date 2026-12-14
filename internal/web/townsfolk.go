@@ -133,9 +133,10 @@ func describeTownsfolk(list []town.Stretch) jsonTownsfolk {
 }
 
 // pausedStretches turns the pauses that reach into [from, ...] into pairs of
-// milliseconds for the timeline. A pause that goes on has 0 as its end.
-func pausedStretches(list []town.Stretch, from time.Time) [][2]int64 {
-	out := [][2]int64{}
+// milliseconds for the timeline. A pause that goes on has 0 as its end. A doze
+// (nobody was watching) has a third number, 1.
+func pausedStretches(list []town.Stretch, from time.Time) [][]int64 {
+	out := [][]int64{}
 	for _, s := range list {
 		if !s.To.IsZero() && s.To.Before(from) {
 			continue
@@ -144,7 +145,11 @@ func pausedStretches(list []town.Stretch, from time.Time) [][2]int64 {
 		if !s.To.IsZero() {
 			to = s.To.UnixMilli()
 		}
-		out = append(out, [2]int64{s.From.UnixMilli(), to})
+		p := []int64{s.From.UnixMilli(), to}
+		if s.Asleep {
+			p = append(p, 1)
+		}
+		out = append(out, p)
 	}
 	return out
 }

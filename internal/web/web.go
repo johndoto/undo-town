@@ -411,7 +411,7 @@ type jsonTimeline struct {
 	Bars   [][2]int64         `json:"bars"` // when, and how many rows everyday life changed
 	Marks  []jsonTimelineMark `json:"marks"`
 	Pauses [][2]int64         `json:"pauses"` // long quiet times, which the slider folds up
-	Paused [][2]int64         `json:"paused"` // when the townsfolk were paused. An end of 0 means still.
+	Paused [][]int64          `json:"paused"` // when the townsfolk were paused. An end of 0 means still; a third number 1 means they dozed.
 }
 
 type jsonTimelineMark struct {
