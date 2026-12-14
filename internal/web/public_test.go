@@ -117,7 +117,10 @@ func TestPublicModeComesFromTheEnvironment(t *testing.T) {
 	if p, err := PublicFromEnv(env(map[string]string{"PUBLIC_MODE": "true", "BEHIND_PROXY": "true"})); err != nil || !p.On || !p.BehindProxy {
 		t.Errorf("behind a proxy: %+v, %v", p, err)
 	}
-	for _, bad := range []map[string]string{{"PUBLIC_MODE": "yes please"}, {"PUBLIC_MODE": "1", "BEHIND_PROXY": "cloudflare"}} {
+	if p, err := PublicFromEnv(env(map[string]string{"PUBLIC_MODE": "1", "STREAM_IDLE": "30s"})); err != nil || p.StreamIdle != 30*time.Second {
+		t.Errorf("stream idle: %+v, %v", p, err)
+	}
+	for _, bad := range []map[string]string{{"PUBLIC_MODE": "yes please"}, {"PUBLIC_MODE": "1", "BEHIND_PROXY": "cloudflare"}, {"PUBLIC_MODE": "1", "STREAM_IDLE": "10"}, {"PUBLIC_MODE": "1", "STREAM_IDLE": "1ms"}} {
 		if _, err := PublicFromEnv(env(bad)); err == nil {
 			t.Errorf("%v should be refused", bad)
 		}

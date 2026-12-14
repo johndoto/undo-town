@@ -398,8 +398,49 @@ The busy minute got through 86 disasters, 86 undos and 5,053 rewinds without a f
 builds the image, starts its own container (`undo-town-demostats`, port 8080), really presses the disasters in
 it, and removes it at the end. `--runs`, `--idle` and `--busy` change how long it takes.
 
-**For now this is still the local demo.** Like the Compose town, the page answers only to 127.0.0.1 and
-`localhost`, and has no limits for strangers. A public mode for a website is planned and isn't built yet.
+### Public mode
+
+Locally, the page answers only to 127.0.0.1 and `localhost`, and has no limits. For a website, start the
+one-container image with public mode on:
+
+```
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1 undo-town-demo
+```
+
+| Variable | What it does |
+| --- | --- |
+| `PUBLIC_MODE` | `1` or `true` switches public mode on. Unset, or `0`, everything behaves as above |
+| `BEHIND_PROXY` | `1` when Cloudflare (or another proxy you trust) is in front and sets `CF-Connecting-IP`. Only then is that header believed, because anybody can send it |
+| `STREAM_IDLE` | How long a live stream lasts before it is closed, such as `10m` (the default) or `30s` |
+
+What public mode changes, and why ([`internal/web/public.go`](internal/web/public.go)):
+
+- **Any host name is accepted**, because a website sits in front under its own name. Requests that change
+  something must still come from the town's own page: a POST from another site is refused with 403, by Go's
+  `CrossOriginProtection`, exactly as locally.
+- **`/metrics` is a 404.** It is for the person running the town, not for visitors.
+- **No disaster may change more than 2,000 rows.** Each disaster counts what it would reach (shops go down with their
+  buildings, people lose their homes) in the same transaction, just before it strikes, and is refused if that is
+  over the cap. A fresh town has about 200 rows in all, so every disaster on the page fits; the cap is there in case
+  the town ever grows. Unknown disasters are a 404 before the database is asked anything.
+- **No undo or restore may change more than 2,000 rows** either. Over that, nothing is changed and the page says so.
+- **Every POST is rate-limited**: 8 at once and then one every 2 seconds per visitor, and 30 at once and then 4 a
+  second for everybody together. Over that the answer is `429` with `Retry-After` and a friendly sentence the page
+  shows in its bar. GETs, such as dragging the slider, aren't limited. A visitor is their address (IPv6: their /64):
+  from `CF-Connecting-IP` with `BEHIND_PROXY`, otherwise the address the container's front door saw.
+- **Requests are small**: 414 for an address over 2 KiB, 413 for a body over 1 KiB (the page never sends one),
+  431 for headers over about 12 KiB.
+- **At most 50 live streams are open at once**; one more gets `503` and its page tries again by itself a little later.
+  **A stream ends after `STREAM_IDLE`.** If somebody has used the page lately, it opens a new one at once and
+  misses nothing; otherwise it says "Dozing" until somebody moves the mouse or comes back to the tab.
+- **The psql hint is hidden**, because nobody outside can reach Postgres.
+- **No endpoint runs SQL from the caller**, in either mode: disasters are presets picked by id, and undo and
+  restore take only a record number, a table name that must be in the history, and key values that go to Postgres
+  as parameters. `TestPostsTakeNoSQL` lists every POST, so a new one fails it until somebody has looked at it.
+
+The tests in [`internal/web/public_test.go`](internal/web/public_test.go) prove each of these rules, and that none of
+them applies with `PUBLIC_MODE` unset. `TestDisastersStayWithinTheirReach` (a Postgres test) checks that each
+disaster's count is at least what it really changes, and that one over the cap changes nothing.
 
 ## Kill it, and measure it
 
@@ -577,7 +618,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/undo` | Takes back one transaction and keeps what came after it, and puts back a row or a table |
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk, their pause switch and the disasters |
-| `internal/web` | The page, the live stream, `/healthz` and `/metrics` for Prometheus |
+| `internal/web` | The page, the live stream, `/healthz`, `/metrics` for Prometheus, and the rules of public mode (`public.go`) |
 | `internal/demo`, `cmd/undo-town/demo.go` | The one-container demo: the supervisor, its front door with `/healthz`, and baking the town |
 | `Dockerfile.demo`, `demo` | The one-container image, its Postgres settings and the script that bakes the town into it |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
@@ -599,6 +640,7 @@ with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; dock
 
 The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
 (8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
+`PUBLIC_MODE`, `BEHIND_PROXY` and `STREAM_IDLE` are for running it on a website: see [Public mode](#public-mode).
 
 ## Tests
 
@@ -623,6 +665,13 @@ nothing of theirs was committed while they were paused:
 ```
 docker compose -f compose.test.yaml run --rm test
 docker compose -f compose.test.yaml down -v
+```
+
+Known vulnerabilities in the code and the libraries it calls are checked with `govulncheck`. On 14 December 2026 it
+reported none, both with Go 1.26.12 (the version the images build with) and with Go 1.27.5:
+
+```
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 The crash test and the measurements are described in [Kill it, and measure it](#kill-it-and-measure-it).

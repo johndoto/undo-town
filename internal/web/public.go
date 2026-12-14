@@ -78,7 +78,8 @@ func PublicDefaults() Public {
 }
 
 // PublicFromEnv reads PUBLIC_MODE and BEHIND_PROXY, which take the usual true
-// and false words (1, true, 0, false...). Unset means false.
+// and false words (1, true, 0, false...). Unset means false. In public mode,
+// STREAM_IDLE (such as 10m) may say how long a live stream lasts.
 func PublicFromEnv(getenv func(string) string) (Public, error) {
 	flag := func(name string) (bool, error) {
 		v := strings.TrimSpace(getenv(name))
@@ -104,6 +105,13 @@ func PublicFromEnv(getenv func(string) string) (Public, error) {
 	}
 	p := PublicDefaults()
 	p.BehindProxy = behind
+	if v := strings.TrimSpace(getenv("STREAM_IDLE")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Second {
+			return Public{}, fmt.Errorf("STREAM_IDLE should be a time such as 10m or 30s, not %q", v)
+		}
+		p.StreamIdle = d
+	}
 	return p, nil
 }
 
