@@ -15,7 +15,8 @@ import (
 // "public", so flipping the switch never shows up in the history as a change.
 //
 // Every row of townsfolk.pauses is one stretch of quiet. The one without an end is
-// going on now.
+// going on now. "asleep" marks a pause that nobody chose: the public demo lets the
+// townsfolk doze off while nobody is watching (see Doze).
 const switchSchema = `
 CREATE SCHEMA IF NOT EXISTS townsfolk;
 CREATE TABLE IF NOT EXISTS townsfolk.pauses (
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS townsfolk.pauses (
     ended timestamptz CHECK (ended >= began)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS pauses_one_at_a_time ON townsfolk.pauses ((true)) WHERE ended IS NULL;
+ALTER TABLE townsfolk.pauses ADD COLUMN IF NOT EXISTS asleep boolean NOT NULL DEFAULT false;
 `
 
 // busy is the advisory lock that makes Pause watertight. Every townsfolk
@@ -35,18 +37,22 @@ const busy = int64(0x75_6e_64_6f_74_77_6e) // "undotwn"
 // ErrPaused is what a townsfolk transaction ends with while they are paused.
 var ErrPaused = errors.New("the townsfolk are paused")
 
-// Stretch is one pause. To is zero while it goes on.
-type Stretch struct{ From, To time.Time }
+// Stretch is one pause. To is zero while it goes on. Asleep says that nobody
+// chose it: the townsfolk dozed off because nobody was watching.
+type Stretch struct {
+	From, To time.Time
+	Asleep   bool
+}
 
-// beginner is a connection, a pool or a transaction.
-type beginner interface {
+// Beginner is a connection, a pool or a transaction.
+type Beginner interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // PrepareSwitch makes the table for the switch, if it isn't there yet. Both the
 // townsfolk and the recorder call it, maybe at the same moment: Postgres's IF NOT
 // EXISTS can still collide then, so that is tried again.
-func PrepareSwitch(ctx context.Context, db beginner) error {
+func PrepareSwitch(ctx context.Context, db Beginner) error {
 	var err error
 	for range 3 {
 		if err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -65,8 +71,33 @@ func collided(err error) bool {
 }
 
 // Pause stops the townsfolk. It returns once nothing of theirs can be committed any
-// more, with the time the pause began. If they were paused already, nothing changes.
-func Pause(ctx context.Context, db beginner) (time.Time, error) {
+// more, with the time the pause began. If they were paused already, nothing changes,
+// except that a doze becomes a pause somebody chose, which Wake leaves alone.
+func Pause(ctx context.Context, db Beginner) (time.Time, error) {
+	return pause(ctx, db, false)
+}
+
+// Doze stops the townsfolk because nobody is watching. It is a pause like any
+// other, but marked as one nobody chose, so that Wake can end it. If they are
+// paused already, chosen or not, nothing changes.
+func Doze(ctx context.Context, db Beginner) error {
+	_, err := pause(ctx, db, true)
+	return err
+}
+
+// Wake ends a doze, now that somebody is watching. A pause somebody chose
+// goes on: only Resume ends that.
+func Wake(ctx context.Context, db Beginner) error {
+	if err := PrepareSwitch(ctx, db); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE townsfolk.pauses SET ended = clock_timestamp() WHERE ended IS NULL AND asleep`)
+		return err
+	})
+}
+
+func pause(ctx context.Context, db Beginner, asleep bool) (time.Time, error) {
 	if err := PrepareSwitch(ctx, db); err != nil {
 		return time.Time{}, err
 	}
@@ -81,9 +112,14 @@ func Pause(ctx context.Context, db beginner) (time.Time, error) {
 			return err
 		}
 		// clock_timestamp, not now(): the time after the townsfolk have finished.
-		if _, err := tx.Exec(ctx, `INSERT INTO townsfolk.pauses (began) SELECT clock_timestamp()
-			WHERE NOT EXISTS (SELECT FROM townsfolk.pauses WHERE ended IS NULL)`); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO townsfolk.pauses (began, asleep) SELECT clock_timestamp(), $1
+			WHERE NOT EXISTS (SELECT FROM townsfolk.pauses WHERE ended IS NULL)`, asleep); err != nil {
 			return err
+		}
+		if !asleep {
+			if _, err := tx.Exec(ctx, `UPDATE townsfolk.pauses SET asleep = false WHERE ended IS NULL AND asleep`); err != nil {
+				return err
+			}
 		}
 		return tx.QueryRow(ctx, `SELECT began FROM townsfolk.pauses WHERE ended IS NULL`).Scan(&began)
 	})
@@ -91,7 +127,7 @@ func Pause(ctx context.Context, db beginner) (time.Time, error) {
 }
 
 // Resume lets the townsfolk go on. If they weren't paused, nothing changes.
-func Resume(ctx context.Context, db beginner) error {
+func Resume(ctx context.Context, db Beginner) error {
 	if err := PrepareSwitch(ctx, db); err != nil {
 		return err
 	}
@@ -103,21 +139,32 @@ func Resume(ctx context.Context, db beginner) error {
 
 // Pauses lists the newest stretches of quiet, at most limit, oldest first. A
 // database where the switch was never made has none.
-func Pauses(ctx context.Context, db beginner, limit int) ([]Stretch, error) {
+func Pauses(ctx context.Context, db Beginner, limit int) ([]Stretch, error) {
 	var out []Stretch
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT to_regclass('townsfolk.pauses') IS NOT NULL`).Scan(&exists); err != nil || !exists {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT began, ended FROM townsfolk.pauses ORDER BY began DESC LIMIT $1`, limit)
+		// The column may be missing in a database where the switch was made
+		// before dozing existed and nobody has flipped it since.
+		var asleep bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_attribute
+			WHERE attrelid = 'townsfolk.pauses'::regclass AND attname = 'asleep' AND NOT attisdropped)`).Scan(&asleep); err != nil {
+			return err
+		}
+		q := `SELECT began, ended, false FROM townsfolk.pauses ORDER BY began DESC LIMIT $1`
+		if asleep {
+			q = `SELECT began, ended, asleep FROM townsfolk.pauses ORDER BY began DESC LIMIT $1`
+		}
+		rows, err := tx.Query(ctx, q, limit)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var s Stretch
 			var to *time.Time
-			if err := rows.Scan(&s.From, &to); err != nil {
+			if err := rows.Scan(&s.From, &to, &s.Asleep); err != nil {
 				return err
 			}
 			s.From = s.From.UTC()

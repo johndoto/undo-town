@@ -35,8 +35,8 @@ const usage = `undo-town has a few commands:
   bake       found the town and its history while the demo image is built
 
 Settings come from the environment: DATABASE_URL, HISTORY_DIR, ADDR, TOWN_RATE,
-PUBLIC_MODE and BEHIND_PROXY (see README: "Public mode"), and for the demo PORT and
-DEMO_HOME.
+PUBLIC_MODE, BEHIND_PROXY, STREAM_IDLE and IDLE_PAUSE (see README: "Public mode"),
+and for the demo PORT, DEMO_HOME, RESET_EVERY and RESET_HISTORY_MB.
 `
 
 func main() {
@@ -111,7 +111,8 @@ func record(ctx context.Context, log *slog.Logger) error {
 	}
 	srv.GoPublic(public)
 	if public.On {
-		log.Info("public mode: any host name, no /metrics, rows capped, POSTs rate-limited", "behind proxy", public.BehindProxy, "most rows", public.MaxRows)
+		log.Info("public mode: any host name, no /metrics, rows capped, POSTs rate-limited", "behind proxy", public.BehindProxy, "most rows", public.MaxRows, "townsfolk doze after", public.IdlePause)
+		go srv.WatchForVisitors(ctx)
 	}
 	err = web.Serve(ctx, addr, srv.Handler(), public)
 	cancel(nil)

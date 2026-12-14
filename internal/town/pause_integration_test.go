@@ -150,3 +150,86 @@ func TestPauseStopsTheTownsfolk(t *testing.T) {
 		t.Fatal(err) // resuming when nobody is paused does nothing
 	}
 }
+
+// TestDozing checks that the townsfolk doze off and wake up by themselves
+// without getting in the way of the pause button: a pause somebody chose is
+// never ended by Wake, and a doze is never put over it.
+func TestDozing(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	if url == "" {
+		t.Fatal("DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	db, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(ctx, `DROP SCHEMA IF EXISTS townsfolk CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	defer town.Resume(context.Background(), db)
+	now := func() town.Stretch {
+		t.Helper()
+		list, err := town.Pauses(ctx, db, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) == 0 || !list[0].To.IsZero() {
+			return town.Stretch{}
+		}
+		return list[0]
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Waking when nobody sleeps does nothing.
+	must(town.Wake(ctx, db))
+	if s := now(); !s.From.IsZero() {
+		t.Fatalf("woke into a pause: %+v", s)
+	}
+	// Dozing is a pause, marked as one nobody chose.
+	must(town.Doze(ctx, db))
+	if s := now(); s.From.IsZero() || !s.Asleep {
+		t.Fatalf("after Doze: %+v", s)
+	}
+	tx, err := db.Begin(ctx)
+	must(err)
+	if err := town.Awake(ctx, tx); err != town.ErrPaused {
+		t.Fatalf("a townsfolk transaction while they doze: %v, want ErrPaused", err)
+	}
+	tx.Rollback(ctx)
+	must(town.Wake(ctx, db))
+	if s := now(); !s.From.IsZero() {
+		t.Fatalf("still paused after Wake: %+v", s)
+	}
+
+	// A pause somebody chose isn't ended by Wake, nor turned into a doze.
+	began, err := town.Pause(ctx, db)
+	must(err)
+	must(town.Doze(ctx, db))
+	must(town.Wake(ctx, db))
+	if s := now(); !s.From.Equal(began) || s.Asleep {
+		t.Fatalf("a chosen pause after Doze and Wake: %+v, want one from %v", s, began)
+	}
+	must(town.Resume(ctx, db))
+
+	// Pressing Pause while they doze makes it a chosen pause, which Wake leaves.
+	must(town.Doze(ctx, db))
+	dozed := now()
+	again, err := town.Pause(ctx, db)
+	must(err)
+	if !again.Equal(dozed.From) {
+		t.Fatalf("Pause during a doze began a new pause at %v, not %v", again, dozed.From)
+	}
+	must(town.Wake(ctx, db))
+	if s := now(); s.From.IsZero() || s.Asleep {
+		t.Fatalf("Wake ended a pause somebody chose: %+v", s)
+	}
+	must(town.Resume(ctx, db))
+}

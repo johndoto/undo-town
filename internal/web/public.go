@@ -45,6 +45,7 @@ type Public struct {
 	MaxRows    int           // most rows one disaster, undo or restore may change
 	MaxStreams int64         // live streams open at once, for everybody
 	StreamIdle time.Duration // a live stream is closed after this long
+	IdlePause  time.Duration // the townsfolk doze off after this long with no stream open (0: never). See idle.go.
 	PerClient  Rate          // POSTs from one visitor
 	Overall    Rate          // POSTs from everybody together
 	MaxBody    int64         // bytes in a request body. The page never sends one.
@@ -69,6 +70,7 @@ func PublicDefaults() Public {
 		MaxRows:    maxChanges,
 		MaxStreams: 50,
 		StreamIdle: 10 * time.Minute,
+		IdlePause:  time.Minute,
 		PerClient:  Rate{Burst: 8, Every: 2 * time.Second},
 		Overall:    Rate{Burst: 30, Every: 250 * time.Millisecond},
 		MaxBody:    1 << 10,
@@ -79,7 +81,9 @@ func PublicDefaults() Public {
 
 // PublicFromEnv reads PUBLIC_MODE and BEHIND_PROXY, which take the usual true
 // and false words (1, true, 0, false...). Unset means false. In public mode,
-// STREAM_IDLE (such as 10m) may say how long a live stream lasts.
+// STREAM_IDLE (such as 10m) may say how long a live stream lasts, and
+// IDLE_PAUSE (such as 1m, or 0 for never) how long the townsfolk go on with no
+// page open before they doze off.
 func PublicFromEnv(getenv func(string) string) (Public, error) {
 	flag := func(name string) (bool, error) {
 		v := strings.TrimSpace(getenv(name))
@@ -111,6 +115,16 @@ func PublicFromEnv(getenv func(string) string) (Public, error) {
 			return Public{}, fmt.Errorf("STREAM_IDLE should be a time such as 10m or 30s, not %q", v)
 		}
 		p.StreamIdle = d
+	}
+	if v := strings.TrimSpace(getenv("IDLE_PAUSE")); v != "" {
+		d, err := time.ParseDuration(v)
+		if v == "0" {
+			d, err = 0, nil
+		}
+		if err != nil || d < 0 || (d > 0 && d < time.Second) {
+			return Public{}, fmt.Errorf("IDLE_PAUSE should be a time such as 1m or 20s, or 0 for never, not %q", v)
+		}
+		p.IdlePause = d
 	}
 	return p, nil
 }

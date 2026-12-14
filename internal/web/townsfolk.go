@@ -121,12 +121,13 @@ func (f *townsfolk) flip(ctx context.Context, pause bool) (jsonTownsfolk, error)
 
 type jsonTownsfolk struct {
 	Paused bool  `json:"paused"`
-	Since  int64 `json:"since,omitempty"` // when the pause began, in milliseconds
+	Since  int64 `json:"since,omitempty"`  // when the pause began, in milliseconds
+	Asleep bool  `json:"asleep,omitempty"` // nobody chose it: they dozed off while nobody watched
 }
 
 func describeTownsfolk(list []town.Stretch) jsonTownsfolk {
 	if n := len(list); n > 0 && list[n-1].To.IsZero() {
-		return jsonTownsfolk{Paused: true, Since: list[n-1].From.UnixMilli()}
+		return jsonTownsfolk{Paused: true, Since: list[n-1].From.UnixMilli(), Asleep: list[n-1].Asleep}
 	}
 	return jsonTownsfolk{}
 }

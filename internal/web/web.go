@@ -37,6 +37,10 @@ type Server struct {
 	url   string // the live database, for undo and for disasters
 	undo  *undo.Undoer
 	folk  *townsfolk // the pause button
+	// sleep lets the townsfolk doze while nobody watches (see idle.go), and
+	// idleLook is how often that is looked at. Fields, so tests can pretend.
+	sleep    sleeper
+	idleLook time.Duration
 	// status is how the recorder is doing, for /healthz. A field, so tests can
 	// pretend.
 	status func() recorder.Status
@@ -61,6 +65,7 @@ type Server struct {
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
 	s := &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status, PSQLHint: "docker compose exec db psql -U town town"}
 	s.strikeWith = s.strikeInDatabase
+	s.sleep, s.idleLook = s.folk, time.Second
 	return s
 }
 
@@ -659,6 +664,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The town has as many visitors as it can take just now.", http.StatusServiceUnavailable)
 		return
 	}
+	// Somebody is watching: if the townsfolk dozed off, they wake up now.
+	s.rouse(r.Context())
 	// In public mode a stream ends after a while, so that pages left open
 	// with nobody looking don't keep their place for ever. The page opens a
 	// new one at once if somebody is using it, and otherwise waits until
