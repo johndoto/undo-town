@@ -147,24 +147,52 @@ export class Flow {
     this.outgoing = this.outgoing.filter((o) => o !== out);
   }
 
-  // state says what the page should say about the flow: 'moving', 'waiting' or
-  // 'lost'. forget() is folded in, so calling this now and then keeps things tidy.
-  state(now, connected = true) {
+  // state says what the page should say about the flow: 'moving', 'waiting',
+  // 'dozing' or 'lost'. link is how the page's live stream is: 'open', 'dozing'
+  // (the recorder said bye because nobody was looking, and no new stream is open
+  // yet) or 'lost'. forget() is folded in, so calling this now and then keeps
+  // things tidy.
+  state(now, link = 'open') {
     this.outgoing = this.outgoing.filter((o) => now - o.since < FORGET);
-    if (!connected) return 'lost';
+    if (link === 'dozing') return 'dozing';
+    if (link !== 'open') return 'lost';
     if (this.moving.size || this.waiting.length || this.outgoing.some((o) => !o.arrived)) return 'moving';
     return now - this.lastMoved > QUIET ? 'waiting' : 'moving';
   }
 }
 
-// waitingText puts the waiting into words. paused is the townsfolk's state, if known.
-export function waitingText(quietFor, paused) {
+// waitingText puts the waiting into words. paused is the townsfolk's state, if
+// known. open is public mode: visitors there can't reach psql, so it isn't offered.
+export function waitingText(quietFor, paused, open = false) {
   const how = quietFor < 60_000 ? `${Math.max(1, Math.round(quietFor / 1000))} seconds` : quietFor < 120_000 ? 'a minute' : `${Math.floor(quietFor / 60_000)} minutes`;
   const first = Number.isFinite(quietFor) ? `Waiting for changes. Nothing has reached the history for ${how}.` : 'Waiting for changes. Nothing has reached the history since this page opened.';
-  const then = paused
-    ? 'The townsfolk are paused. Press a disaster or Undo on the town page, or change something in psql, and watch it travel.'
-    : 'The townsfolk are quiet for a moment. Anything you change, on the town page or in psql, shows up here.';
+  let then;
+  if (paused) {
+    then = open
+      ? 'The townsfolk are paused. Press a disaster or Undo on the town page, and watch it travel.'
+      : 'The townsfolk are paused. Press a disaster or Undo on the town page, or change something in psql, and watch it travel.';
+  } else {
+    then = open
+      ? 'The townsfolk are quiet for a moment. Anything you do on the town page shows up here.'
+      : 'The townsfolk are quiet for a moment. Anything you change, on the town page or in psql, shows up here.';
+  }
   return [first, then];
+}
+
+// quietNews is what the words under the diagram say while nothing is travelling,
+// as [first, then], for the states 'lost', 'dozing' and 'waiting' (see Flow.state).
+export function quietNews(state, { quietFor = Infinity, paused = false, open = false } = {}) {
+  if (state === 'lost') return ['Lost the recorder. Trying again.', 'Nothing can travel until it is back. Is it still running?'];
+  if (state === 'dozing') return ['Dozing. Nobody was watching, so the live stream was closed.', 'Move the mouse, press a key or touch the page, and the changes travel again.'];
+  return waitingText(quietFor, paused, open);
+}
+
+// youNote is the note on the "You" sign: how a visitor can change the town. In
+// public mode there is no psql for them.
+export function youNote(open = false) {
+  return open
+    ? "The disaster buttons on the town page. Anything the townsfolk didn't sign gets the undo bar."
+    : "psql, or the disaster buttons. Anything the townsfolk didn't sign gets the undo bar.";
 }
 
 // fitScale says how much to shrink a diagram that needs natural pixels to fit into

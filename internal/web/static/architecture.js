@@ -3,7 +3,7 @@
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
 import { DOZING, whenSomebodyIsThere } from './awake.js';
 import { icon } from './feed.js';
-import { Flow, Headline, fitDiagram, kindOf, waitingText } from './flow.js';
+import { Flow, Headline, fitDiagram, kindOf, quietNews, youNote } from './flow.js';
 import { paint, TILE } from './ground.js';
 import { blockIcon, canvas, drawLogo, flagIcon, stepIcon, undoIcon } from './sprites.js';
 import { clockText } from './timeline.js';
@@ -215,7 +215,7 @@ function badge(g, text, x, y, s) {
 
 const WHAT = {
   townsfolk: (t) => [`The townsfolk: ${t}.`, 'Signed by them, so it is ordinary life. From Postgres through the change feed into the history files, and out to every open page.'],
-  hand: (t) => [`Somebody's doing: ${t}.`, 'Not signed by the townsfolk, so the town page offers to undo it, whether it came from a button or from psql.'],
+  hand: (t) => [`Somebody's doing: ${t}.`, `Not signed by the townsfolk, so the town page offers to undo it${open ? '' : ', whether it came from a button or from psql'}.`],
   back: (t) => [`An undo came back: ${t}.`, 'An undo is an ordinary transaction, so it goes on record like any other change, and can itself be undone.'],
   undo: (_, dot) => [dot.how === 'restore' ? 'Putting something back as it was.' : `Undo pressed for record ${dot.seq}.`, 'It goes to Postgres as ordinary SQL, in one transaction. Then it comes back through the change feed like any change.'],
   rewind: (t) => [`The slider looked back${t ? ` to: ${t}` : ''}.`, 'A past moment is rebuilt from a snapshot and the history files. The live database is never asked.'],
@@ -223,6 +223,15 @@ const WHAT = {
 };
 const headline = new Headline(); // whose news it is: the visitor's own change comes first
 let told = null; // the newest dot put into words
+
+// In public mode (see /api/about) visitors can't reach psql, so the page doesn't
+// offer it.
+let open = false;
+fetch('/api/about').then((r) => r.json()).then(({ public: on }) => {
+  open = Boolean(on);
+  const note = $('b-you').querySelector('.note');
+  if (note.textContent !== youNote(open)) note.textContent = youNote(open);
+}).catch(() => {});
 function news(dot) {
   told = { dot, at: Date.now() };
   showNews('moving', ...WHAT[dot.kind](dot.text ?? '', dot));
@@ -236,12 +245,13 @@ function showNews(state, first, then) {
 }
 
 let heard = -Infinity; // when the stream last brought something, by the wall clock
-let connected = false;
+// link is how the live stream is: 'open' once it has brought stats, 'dozing' from
+// the recorder's bye until a new stream is open, and 'lost' otherwise.
+let link = 'lost';
 let paused = null;
 setInterval(() => {
-  const state = flow.state(performance.now(), connected);
-  if (state === 'lost') showNews('lost', 'Lost the recorder. Trying again.', 'Nothing can travel until it is back. Is it still running?');
-  else if (state === 'waiting') showNews('waiting', ...waitingText(Date.now() - heard, paused?.paused));
+  const state = flow.state(performance.now(), link);
+  if (state !== 'moving') showNews(state, ...quietNews(state, { quietFor: Date.now() - heard, paused: paused?.paused, open }));
   else if (told && flow.skipped) $('news-then').textContent = `${flow.skipped.toLocaleString()} more came too fast to draw since this page opened.`;
 }, 250);
 
@@ -273,17 +283,17 @@ function listen() {
     }
   });
   stream.addEventListener('stats', (e) => {
-    connected = true;
+    link = 'open';
     stats(JSON.parse(e.data));
   });
   stream.addEventListener('bye', (e) => {
     stream.close();
-    connected = false;
+    link = 'dozing';
     setStatus('dozing', DOZING);
     whenSomebodyIsThere(listen, Number(e.data) || 0);
   });
   stream.addEventListener('error', () => {
-    connected = false;
+    link = 'lost';
     setStatus('lost', 'Lost the recorder. Trying again.');
     if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
   });

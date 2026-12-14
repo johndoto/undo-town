@@ -216,6 +216,8 @@ main.how {
 .news[data-state="waiting"] { border-left-color: #8fb4e6; }
 .news[data-state="waiting"] #news-first { color: #bcd4f2; }
 .news[data-state="lost"] { border-left-color: #ee6a5f; }
+.news[data-state="dozing"] { border-left-color: #8fb4e6; }
+.news[data-state="dozing"] #news-first { color: #bcd4f2; }
 
 
 /* A narrow window: the legend above the news. */

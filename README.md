@@ -432,8 +432,11 @@ What public mode changes, and why ([`internal/web/public.go`](internal/web/publi
   431 for headers over about 12 KiB.
 - **At most 50 live streams are open at once**; one more gets `503` and its page tries again by itself a little later.
   **A stream ends after `STREAM_IDLE`.** If somebody has used the page lately, it opens a new one at once and
-  misses nothing; otherwise it says "Dozing" until somebody moves the mouse or comes back to the tab.
-- **The psql hint is hidden**, because nobody outside can reach Postgres.
+  misses nothing; otherwise it says "Dozing" (in the header, and on the architecture page under the diagram too)
+  until somebody moves the mouse or comes back to the tab. `node tools/dozecheck.mjs` checks this in a headless
+  browser on a town started with `PUBLIC_MODE=1 STREAM_IDLE=15s`.
+- **psql isn't offered**: the town page hides its hint and the architecture page doesn't mention it, because
+  nobody outside can reach Postgres.
 - **No endpoint runs SQL from the caller**, in either mode: disasters are presets picked by id, and undo and
   restore take only a record number, a table name that must be in the history, and key values that go to Postgres
   as parameters. `TestPostsTakeNoSQL` lists every POST, so a new one fails it until somebody has looked at it.
