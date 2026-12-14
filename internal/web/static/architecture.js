@@ -228,7 +228,7 @@ let told = null; // the newest dot put into words
 // In public mode (see /api/about) visitors can't reach psql, so the page doesn't
 // offer it.
 let open = false;
-fetch('/api/about').then((r) => r.json()).then(({ public: on }) => {
+fetch('api/about').then((r) => r.json()).then(({ public: on }) => {
   open = Boolean(on);
   const note = $('b-you').querySelector('.note');
   if (note.textContent !== youNote(open)) note.textContent = youNote(open);
@@ -264,7 +264,7 @@ const fresh = new Fresh(null);
 fresh.start();
 
 function listen() {
-  const stream = new EventSource('/api/events?after=now&diagram=1');
+  const stream = new EventSource('api/events?after=now&diagram=1');
   stream.addEventListener('record', (e) => {
     const record = JSON.parse(e.data);
     heard = Date.now();
@@ -279,7 +279,7 @@ function listen() {
   stream.addEventListener('reload', async (e) => {
     const seq = Number(e.data);
     try {
-      const [record] = await (await fetch(`/api/history?before=${seq + 1}&limit=1`)).json();
+      const [record] = await (await fetch(`api/history?before=${seq + 1}&limit=1`)).json();
       if (record?.seq === seq) {
         heard = Date.now();
         flow.record(record, performance.now());

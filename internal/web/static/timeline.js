@@ -167,7 +167,7 @@ export class Timeline {
     const turn = (this.turn = {});
     const keep = this.on.moment()?.time;
     try {
-      const res = await fetch(`/api/timeline?span=${this.span}${keep ? `&keep=${Math.floor(keep)}` : ''}`);
+      const res = await fetch(`api/timeline?span=${this.span}${keep ? `&keep=${Math.floor(keep)}` : ''}`);
       if (!res.ok) return;
       const data = await res.json();
       if (turn !== this.turn || this.dragging) return;
@@ -362,7 +362,7 @@ export class Timeline {
   wordsFor(seq) {
     if (!this.words.has(seq)) {
       this.words.set(seq, '');
-      fetch(`/api/history?before=${seq + 1}&limit=1`).then((r) => r.json()).then(([r]) => this.words.set(seq, r?.text ?? '')).catch(() => this.words.delete(seq));
+      fetch(`api/history?before=${seq + 1}&limit=1`).then((r) => r.json()).then(([r]) => this.words.set(seq, r?.text ?? '')).catch(() => this.words.delete(seq));
     }
     return this.words.get(seq);
   }

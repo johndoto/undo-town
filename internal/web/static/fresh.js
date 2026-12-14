@@ -138,7 +138,7 @@ export class Fresh {
 }
 
 async function askGate() {
-  const res = await fetch('/api/fresh', { cache: 'no-store' });
+  const res = await fetch('api/fresh', { cache: 'no-store' });
   if (!res.ok || !(res.headers.get('Content-Type') ?? '').includes('json')) return null;
   return res.json();
 }

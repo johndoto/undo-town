@@ -68,7 +68,7 @@ export function connect(on) {
   async function load() {
     for (;;) {
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('api/state');
         if (!res.ok) throw new Error(res.statusText);
         const state = await res.json();
         seq = state.seq;
@@ -83,7 +83,7 @@ export function connect(on) {
   }
 
   function listen() {
-    const stream = new EventSource(`/api/events?after=${seq}`);
+    const stream = new EventSource(`api/events?after=${seq}`);
     stream.addEventListener('record', (e) =>
       next(() => {
         const record = JSON.parse(e.data);

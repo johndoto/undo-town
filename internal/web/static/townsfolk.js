@@ -24,7 +24,7 @@ export class Townsfolk {
   // load asks how things are, as the page opens.
   async load() {
     try {
-      const res = await fetch('/api/townsfolk');
+      const res = await fetch('api/townsfolk');
       if (res.ok) this.set(await res.json());
     } catch {
       // the recorder is away, which the page says elsewhere
@@ -41,7 +41,7 @@ export class Townsfolk {
     const pause = !this.state?.paused;
     this.button.disabled = true;
     try {
-      const state = await post(`/api/townsfolk/${pause ? 'pause' : 'resume'}`);
+      const state = await post(`api/townsfolk/${pause ? 'pause' : 'resume'}`);
       this.flipped = Date.now();
       this.set(state);
     } catch (err) {

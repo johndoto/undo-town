@@ -44,6 +44,12 @@ func (f *strikes) strike(_ context.Context, id string, max int64) (int64, error)
 // town starts a server, public if p.On, with pretend disasters.
 func startTown(t *testing.T, p Public) (*history.Store, *httptest.Server, *Server, *strikes) {
 	t.Helper()
+	return startTownAt(t, p, "/")
+}
+
+// startTownAt is startTown under a base path such as /undo-town/.
+func startTownAt(t *testing.T, p Public, base string) (*history.Store, *httptest.Server, *Server, *strikes) {
+	t.Helper()
 	store, err := history.Open(t.TempDir(), history.Options{Everyday: town.Signature})
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +63,7 @@ func startTown(t *testing.T, p Public) (*history.Store, *httptest.Server, *Serve
 	f := &strikes{}
 	s.strikeWith = f.strike
 	s.GoPublic(p)
+	s.Base = base
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Config = newServer("", srv.Config.Handler, p)
 	srv.Start()

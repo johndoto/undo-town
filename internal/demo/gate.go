@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"undo-town/internal/basepath"
 )
 
 // Gate is the front door. Until the supervisor says the town is live it answers
@@ -153,3 +155,21 @@ p { margin: .4em; } small { color: #cdbccb; font-size: 15px; }
 </style></head>
 <body><div><p>Undo Town is waking up&hellip;</p><p><small>The townsfolk are putting the kettle on. This page tries again by itself. %s</small></p></div></body></html>
 `
+
+// At serves the gate under base, such as /undo-town/ (see internal/basepath):
+// the base is taken off before the gate looks at the path, so the recorder
+// behind it lives at its own root. /healthz answers at the root as well, so a
+// health check (Docker's, or a platform's) needn't know the base.
+func (g *Gate) At(base string) http.Handler {
+	if base == "/" {
+		return g
+	}
+	under := basepath.Under(base, g)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			g.ServeHTTP(w, r)
+			return
+		}
+		under.ServeHTTP(w, r)
+	})
+}

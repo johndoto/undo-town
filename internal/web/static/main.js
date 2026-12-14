@@ -13,7 +13,7 @@ import { agoText, clockText, Timeline } from './timeline.js';
 const $ = (id) => document.getElementById(id);
 
 drawLogo($('logo'));
-const scene = new Scene($('town'), await (await fetch('/town.map')).text());
+const scene = new Scene($('town'), await (await fetch('town.map')).text());
 // ?hour=12 keeps the sun where it is, which is handy for pictures.
 const hour = new URLSearchParams(location.search).get('hour');
 scene.clock = () => (hour !== null ? atHour(Number(hour) || 0) : (rewind.past?.time ?? Date.now()));
@@ -81,8 +81,8 @@ const story = new Story($('story'), {
   },
   go: (seq) => rewind.goto(seq),
   // If this row is all that the change was about, then it's the same as undoing it.
-  undo: (c, query) => (c.others ? oops.repair(`/api/undo/${c.seq}?${query}`) : oops.undo(c.seq, c.text)),
-  restore: (seq, query) => oops.repair(`/api/restore/${seq}?${query}`),
+  undo: (c, query) => (c.others ? oops.repair(`api/undo/${c.seq}?${query}`) : oops.undo(c.seq, c.text)),
+  restore: (seq, query) => oops.repair(`api/restore/${seq}?${query}`),
   closed() {
     $('story').hidden = true;
     $('diary').hidden = false;
@@ -159,7 +159,7 @@ function offerTables(moment) {
   const buttons = rows.map(([name, n]) => {
     const title = `${n === 1 ? 'One row is' : `${n.toLocaleString()} rows are`} different now. This puts the whole table back as it was then, in the live database. You can undo it.`;
     const b = el('button', { type: 'button', title }, `${NAMES[name]} `, el('span', { textContent: n.toLocaleString() }));
-    b.addEventListener('click', () => oops.repair(`/api/restore/${moment.seq}?table=${name}`));
+    b.addEventListener('click', () => oops.repair(`api/restore/${moment.seq}?table=${name}`));
     return b;
   });
   const text = rows.length ? 'You are only looking. Or put a whole table back:' : 'You are only looking. Nothing has changed since.';
@@ -200,19 +200,19 @@ pressOne($('span'), (b) => timeline.show(Number(b.dataset.span)));
 // offerLatest looks for something that happened moments ago. The stream doesn't
 // carry changes of thousands of rows, and the page may have been opened just now.
 async function offerLatest() {
-  const res = await fetch('/api/history?limit=50');
+  const res = await fetch('api/history?limit=50');
   if (!res.ok) return;
   oops.catchUp(await res.json());
 }
 
 // How to reach psql depends on how the town runs (Compose, or one container).
 // In the public demo nobody outside can reach psql, so the hint goes.
-fetch('/api/about').then((r) => r.json()).then(({ psql, public: open }) => {
+fetch('api/about').then((r) => r.json()).then(({ psql, public: open }) => {
   if (open) document.querySelector('.try').hidden = true;
   else if (psql) document.querySelector('.try code').textContent = psql;
 }).catch(() => {});
 
-for (const d of await (await fetch('/api/disasters')).json()) {
+for (const d of await (await fetch('api/disasters')).json()) {
   const worst = !$('disasters').children.length;
   const b = el('button', { type: 'button', className: worst ? 'disaster worst' : 'disaster', title: `${d.sql}\n\n${d.moral}` },
     el('span', { className: 'label', textContent: d.label }), el('code', { textContent: d.sql }));

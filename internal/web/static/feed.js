@@ -60,7 +60,7 @@ export class Feed {
     if (this.busy || this.done || list.scrollTop + list.clientHeight < list.scrollHeight - 300) return;
     this.busy = true;
     try {
-      const res = await fetch(`/api/history?limit=${PAGE}&before=${this.oldest || (this.until && this.until + 1)}&min=${this.min}`);
+      const res = await fetch(`api/history?limit=${PAGE}&before=${this.oldest || (this.until && this.until + 1)}&min=${this.min}`);
       const records = await res.json();
       if (turn !== this.turn) return;
       for (const r of records) {

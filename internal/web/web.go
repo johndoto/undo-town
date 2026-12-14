@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"undo-town/internal/basepath"
 	"undo-town/internal/describe"
 	"undo-town/internal/history"
 	"undo-town/internal/recorder"
@@ -50,6 +51,9 @@ type Server struct {
 
 	// PSQLHint is the command the page offers for typing SQL by hand.
 	PSQLHint string
+	// Base is the path the town lives under, such as /undo-town/ (see
+	// internal/basepath). Empty or "/": at the root.
+	Base string
 
 	public  Public   // see public.go. Off unless GoPublic was called.
 	limiter *limiter // for public mode's rate limits
@@ -115,6 +119,14 @@ func (s *Server) routes(files fs.FS) []route {
 	}
 }
 
+// under serves h under s.Base. Outside it, even /healthz and /metrics are 404s.
+func (s *Server) under(h http.Handler) http.Handler {
+	if s.Base == "" {
+		return h
+	}
+	return basepath.Under(s.Base, h)
+}
+
 func (s *Server) Handler() http.Handler {
 	files, err := fs.Sub(static, "static")
 	if err != nil {
@@ -134,11 +146,11 @@ func (s *Server) Handler() http.Handler {
 	if !s.public.On {
 		mux.HandleFunc("GET /metrics", s.metrics)
 		mux.Handle("/", localOnly(guarded(page)))
-		return mux
+		return s.under(mux)
 	}
 	// Public: /metrics is left out, so it is a 404 like any other unknown path.
 	mux.Handle("/", anyHost(guarded(s.public.limited(s.limiter, page))))
-	return s.public.sized(mux)
+	return s.public.sized(s.under(mux))
 }
 
 // localOnly turns away requests for any other host name. There are no logins, so

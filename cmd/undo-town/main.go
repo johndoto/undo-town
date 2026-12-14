@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"undo-town/internal/basepath"
 	"undo-town/internal/describe"
 	"undo-town/internal/history"
 	"undo-town/internal/recorder"
@@ -35,8 +36,9 @@ const usage = `undo-town has a few commands:
   bake       found the town and its history while the demo image is built
 
 Settings come from the environment: DATABASE_URL, HISTORY_DIR, ADDR, TOWN_RATE,
-PUBLIC_MODE, BEHIND_PROXY, STREAM_IDLE and IDLE_PAUSE (see README: "Public mode"),
-and for the demo PORT, DEMO_HOME, RESET_EVERY and RESET_HISTORY_MB.
+PUBLIC_MODE, BEHIND_PROXY, STREAM_IDLE, IDLE_PAUSE (see README: "Public mode"),
+BASE_PATH (README: "Under a base path"), and for the demo PORT, DEMO_HOME,
+RESET_EVERY and RESET_HISTORY_MB.
 `
 
 func main() {
@@ -84,6 +86,11 @@ func record(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The path the page lives under, such as /undo-town/. Unset: /.
+	base, err := basepath.Parse(os.Getenv("BASE_PATH"))
+	if err != nil {
+		return err
+	}
 	store, err := history.Open(env("HISTORY_DIR", "history-data"), history.Options{Everyday: town.Signature})
 	if err != nil {
 		return err
@@ -104,12 +111,13 @@ func record(ctx context.Context, log *slog.Logger) error {
 		}
 	}()
 	addr := env("ADDR", "127.0.0.1:8090")
-	log.Info("the page is served", "address", addr)
+	log.Info("the page is served", "address", addr, "under", base)
 	srv := web.New(store, rec, os.Getenv("DATABASE_URL"), log)
 	if h := os.Getenv("PSQL_HINT"); h != "" {
 		srv.PSQLHint = h
 	}
 	srv.GoPublic(public)
+	srv.Base = base
 	if public.On {
 		log.Info("public mode: any host name, no /metrics, rows capped, POSTs rate-limited", "behind proxy", public.BehindProxy, "most rows", public.MaxRows, "townsfolk doze after", public.IdlePause)
 		go srv.WatchForVisitors(ctx)
@@ -211,10 +219,14 @@ func printRow(what string, t *history.Table, row history.Row) {
 
 func health() error {
 	c := http.Client{Timeout: 2 * time.Second}
+	base, err := basepath.Parse(os.Getenv("BASE_PATH"))
+	if err != nil {
+		return err
+	}
 	// In the demo image the front door on PORT answers, with /healthz.
-	u := "http://127.0.0.1:8090/api/history?limit=1"
+	u := "http://127.0.0.1:8090" + base + "api/history?limit=1"
 	if p := os.Getenv("PORT"); p != "" {
-		u = "http://127.0.0.1:" + p + "/healthz"
+		u = "http://127.0.0.1:" + p + base + "healthz"
 	}
 	res, err := c.Get(u)
 	if err != nil {

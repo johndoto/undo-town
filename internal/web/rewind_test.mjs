@@ -95,10 +95,10 @@ const state = (seq, more) => ({ seq, time: seq * 1000, last: { text: `change ${s
 
 test('dragging asks one question at a time, and skips what has been passed', async () => {
   for (const t of [5000, 4000, 3000, 2000.4]) rewind.to(t);
-  assert.deepEqual(asked.map((a) => a.url), ['/api/state?at=5000']);
+  assert.deepEqual(asked.map((a) => a.url), ['api/state?at=5000']);
   assert.equal(rewind.past.time, 2000.4, 'the slider never waits');
   await asked[0].answer(state(5));
-  assert.deepEqual(asked.map((a) => a.url), ['/api/state?at=5000', '/api/state?at=2000']);
+  assert.deepEqual(asked.map((a) => a.url), ['api/state?at=5000', 'api/state?at=2000']);
   assert.equal(rewind.past.time, 2000.4, 'an answer to an older question does not pull the slider back');
   await asked[1].answer(state(2));
   assert.deepEqual(shown, [['town 5', 5, true], ['town 2', 2, true]]);
@@ -123,11 +123,11 @@ test('stepping goes change by change, and ends up live', async () => {
   rewind.step(1, 9);
   assert.equal(asked.length, 0, 'there is nothing after now');
   rewind.step(-1, 9);
-  assert.equal(asked[0].url, '/api/state?seq=9&step=-1');
+  assert.equal(asked[0].url, 'api/state?seq=9&step=-1');
   await asked[0].answer(state(8));
   assert.deepEqual(rewind.past, { time: 8000, seq: 8, text: 'change 8' });
   rewind.step(1, 9);
-  assert.equal(asked[1].url, '/api/state?seq=8&step=1');
+  assert.equal(asked[1].url, 'api/state?seq=8&step=1');
   await asked[1].answer(state(9, { newest: true }));
   assert.equal(rewind.past, null);
   assert.equal(lives, 1);

@@ -53,7 +53,7 @@ export class Rewind {
       this.next = null;
       const { turn } = this;
       try {
-        const res = await fetch(`/api/state?${query}`);
+        const res = await fetch(`api/state?${query}`);
         if (!res.ok) throw new Error((await res.text()).trim());
         const state = await res.json();
         if (turn !== this.turn) continue;

@@ -133,3 +133,68 @@ func TestARecorderThatIsAwaySaysWakingUp(t *testing.T) {
 		t.Fatalf("with the recorder away the gate said %d, want 503", res.StatusCode)
 	}
 }
+
+// Under a base path the gate takes the base off and hands the rest to the
+// recorder, which then lives at its own root. /healthz and /api/fresh answer
+// under the base, and /healthz at the root as well, so a health check needn't
+// know the base.
+func TestTheGateUnderABasePath(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "recorder "+r.URL.RequestURI())
+	}))
+	defer backend.Close()
+	u, _ := url.Parse(backend.URL)
+	g := NewGate(u)
+	born := time.Now()
+	g.setTown(born, Resets{Every: 30 * time.Minute}, func() time.Time { return born.Add(time.Minute) })
+	srv := httptest.NewServer(g.At("/undo-town/"))
+	defer srv.Close()
+
+	for _, path := range []string{"/undo-town/healthz", "/healthz"} {
+		if res, body := get(t, srv, path); res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "not yet") {
+			t.Errorf("%s before the town is live: %d %q", path, res.StatusCode, body)
+		}
+	}
+	if res, body := get(t, srv, "/undo-town/"); res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "waking up") {
+		t.Errorf("/undo-town/ before the town is live: %d %q", res.StatusCode, body)
+	}
+	if res, body := get(t, srv, "/undo-town/api/fresh"); res.StatusCode != 200 || !strings.Contains(body, `"in":1740000`) {
+		t.Errorf("/undo-town/api/fresh: %d %q", res.StatusCode, body)
+	}
+
+	g.SetReady(true, "")
+	for path, want := range map[string]string{
+		"/undo-town/healthz":                 "ok: the town is live\n",
+		"/healthz":                           "ok: the town is live\n",
+		"/undo-town/":                        "recorder /",
+		"/undo-town/architecture":            "recorder /architecture",
+		"/undo-town/api/state?at=5":          "recorder /api/state?at=5",
+		"/undo-town/api/undo/1%3B%20drop":    "recorder /api/undo/1%3B%20drop",
+		"/undo-town/api/events?after=now&x=": "recorder /api/events?after=now&x=",
+	} {
+		if res, body := get(t, srv, path); res.StatusCode != 200 || body != want {
+			t.Errorf("%s: %d %q, want %q", path, res.StatusCode, body, want)
+		}
+	}
+	for _, path := range []string{"/", "/api/state", "/architecture", "/api/fresh", "/metrics", "/undo-townx/"} {
+		if res, body := get(t, srv, path); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s outside the base: %d %q", path, res.StatusCode, body)
+		}
+	}
+	req, _ := http.NewRequest("GET", srv.URL+"/undo-town", nil)
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusPermanentRedirect || res.Header.Get("Location") != "undo-town/" {
+		t.Errorf("/undo-town: %d to %q", res.StatusCode, res.Header.Get("Location"))
+	}
+
+	// At the root, nothing changes.
+	root := httptest.NewServer(g.At("/"))
+	defer root.Close()
+	if _, body := get(t, root, "/api/state"); body != "recorder /api/state" {
+		t.Errorf("at the root: %q", body)
+	}
+}

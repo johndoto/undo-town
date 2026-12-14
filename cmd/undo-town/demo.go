@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"undo-town/internal/basepath"
 	"undo-town/internal/demo"
 	"undo-town/internal/history"
 	"undo-town/internal/recorder"
@@ -60,11 +61,18 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The front door takes the base path off, so the recorder behind it lives
+	// at its own root (BASE_PATH is emptied for it below).
+	base, err := basepath.Parse(os.Getenv("BASE_PATH"))
+	if err != nil {
+		return err
+	}
 	dbURL := socketURL(socket)
 	childEnv := append(os.Environ(),
 		"DATABASE_URL="+dbURL,
 		"HISTORY_DIR="+filepath.Join(live, "history"),
 		"ADDR="+recorderAddr,
+		"BASE_PATH=", // the last one counts
 	)
 	gate := demo.NewGate(&url.URL{Scheme: "http", Host: recorderAddr})
 	gate.SetReady(false, "copying the baked town")
@@ -116,8 +124,8 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- web.Serve(ctx, addr, gate, public) }()
-	log.Info("the front door is open", "address", addr)
+	go func() { served <- web.Serve(ctx, addr, gate.At(base), public) }()
+	log.Info("the front door is open", "address", addr, "under", base)
 	if resets.On() {
 		log.Info("the town starts afresh now and then", "every", resets.Every, "history limit (bytes)", resets.MaxHistory)
 	}
