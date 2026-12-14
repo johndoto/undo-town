@@ -11,8 +11,12 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function findBrowser() {
   return [
     process.env.BROWSER,
-    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    // Chrome first: headless Edge 159 on Windows stops drawing animation frames
+    // for good about four seconds after a page loads, now and then (timers still
+    // run). Its dots and walkers then freeze. Chrome doesn't. tools/flowcheck.mjs
+    // found it.
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     '/usr/bin/chromium',
     '/usr/bin/google-chrome',
   ].find((p) => p && existsSync(p));
