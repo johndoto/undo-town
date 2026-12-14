@@ -366,7 +366,11 @@ page says so.
 the recorder and, once the recorder is following the change feed, the townsfolk. It starts again any of them that
 ends, stops them in reverse order on `docker stop` (so Postgres can finish with a clean checkpoint), and, as
 process 1 has to, collects ended processes so none stay behind as zombies. Everything runs as the user
-`town` (uid 10001), not root. Postgres has no network port at all: it listens only on a Unix socket inside the
+`town` (uid 10001), not root. "Ready" is read from Postgres's `postmaster.pid`, as `pg_ctl -w` does, and
+only from a file whose first line is the pid of the Postgres just started: a container stopped with `docker kill`
+leaves an old file saying "ready", and on the next `docker start` another program can get the pid written in
+it, which Postgres takes for a second postmaster and refuses to start. So process 1 also deletes Postgres's
+leftover lock files once, before it starts anything. Postgres has no network port at all: it listens only on a Unix socket inside the
 container (`demo/postgresql.conf`), and logging in over TCP is refused even if a port is ever switched on.
 
 **Ready in under a second, on the machine it was measured on.** The town is baked into the image while it is built (`demo/bake.sh`): `initdb`,

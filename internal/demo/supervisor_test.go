@@ -18,6 +18,7 @@ type fakes struct {
 	mu     sync.Mutex
 	events []string
 	live   map[string]*fake
+	pids   int
 }
 
 type fake struct {
@@ -25,6 +26,7 @@ type fake struct {
 	f    *fakes
 	once sync.Once
 	done chan struct{}
+	pid  int
 	// ignore makes it deaf to the polite signal, so only os.Kill ends it.
 	ignore bool
 }
@@ -38,6 +40,8 @@ func (p *fake) Signal(sig os.Signal) error {
 }
 
 func (p *fake) Done() <-chan struct{} { return p.done }
+
+func (p *fake) Pid() int { return p.pid }
 
 func (p *fake) exit() {
 	p.once.Do(func() {
@@ -58,7 +62,7 @@ func (f *fakes) seen() []string {
 	return slices.Clone(f.events)
 }
 
-func (f *fakes) child(name string, ready func(context.Context) error) Child {
+func (f *fakes) child(name string, ready func(context.Context, int) error) Child {
 	return Child{Name: name, Stop: os.Interrupt, Ready: ready, Start: func() (Process, error) {
 		f.note(name + " started")
 		p := &fake{name: name, f: f, done: make(chan struct{})}
@@ -66,6 +70,8 @@ func (f *fakes) child(name string, ready func(context.Context) error) Child {
 		if f.live == nil {
 			f.live = map[string]*fake{}
 		}
+		f.pids++
+		p.pid = 100 + f.pids
 		f.live[name] = p
 		f.mu.Unlock()
 		return p, nil
@@ -101,7 +107,7 @@ func (h *health) set(ok bool, why string) { h.ok.Store(ok); h.why.Store(why) }
 func TestChildrenStartInOrderOnceTheOneBeforeIsReady(t *testing.T) {
 	f := &fakes{}
 	var dbUp atomic.Bool
-	db := f.child("db", func(context.Context) error {
+	db := f.child("db", func(context.Context, int) error {
 		if !dbUp.Load() {
 			return errors.New("not yet")
 		}
@@ -159,6 +165,33 @@ func TestAChildThatEndsIsStartedAgain(t *testing.T) {
 	if n != 1 {
 		t.Errorf("the database was started %d times; only the recorder ended", n)
 	}
+}
+
+// Ready must hear the pid of the run it is asked about, so PostgresReady can
+// tell a pid file of this run from one an earlier run left behind.
+func TestReadyHearsThePidOfTheCurrentRun(t *testing.T) {
+	f := &fakes{}
+	var asked atomic.Int64
+	db := f.child("db", func(_ context.Context, pid int) error {
+		asked.Store(int64(pid))
+		return nil
+	})
+	h := &health{}
+	s := &Supervisor{Children: []Child{db}, Log: quiet(), Health: h.set, Every: time.Millisecond,
+		Backoff: func(int) time.Duration { return time.Millisecond }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.Run(ctx)
+	waitFor(t, "a healthy town", h.ok.Load)
+	first := f.proc("db")
+	waitFor(t, "the first run's pid", func() bool { return asked.Load() == int64(first.Pid()) })
+	first.exit()
+	waitFor(t, "a second db", func() bool { return f.proc("db") != first })
+	second := f.proc("db")
+	if second.Pid() == first.Pid() {
+		t.Fatal("the fakes should have different pids")
+	}
+	waitFor(t, "the second run's pid", func() bool { return asked.Load() == int64(second.Pid()) })
 }
 
 func TestStoppingGoesInReverseOrderAndWaits(t *testing.T) {

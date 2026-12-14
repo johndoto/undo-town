@@ -11,6 +11,8 @@ import (
 // Process is a running child program.
 type Process interface {
 	Signal(os.Signal) error
+	// Pid is its process id.
+	Pid() int
 	// Done is closed once the program has ended.
 	Done() <-chan struct{}
 }
@@ -23,8 +25,10 @@ type Child struct {
 	Stop os.Signal
 	// Ready, if set, answers nil once the program can do its job. The next child
 	// is only started after that, and the town is only healthy while it holds.
-	// It is asked again every second, so it should be cheap.
-	Ready func(ctx context.Context) error
+	// It is asked again every second, so it should be cheap. pid is the process
+	// id of the run being asked about, so a sign left by an earlier run (such
+	// as a stale pid file) can be told apart from one of this run.
+	Ready func(ctx context.Context, pid int) error
 }
 
 // Supervisor starts its children in order, each once the one before is ready,
@@ -194,7 +198,7 @@ func (s *Supervisor) watch(ctx context.Context, k *keeper, p Process) {
 	for {
 		if k.Ready != nil {
 			cctx, cancel := context.WithTimeout(ctx, max(s.Every, time.Second))
-			err := k.Ready(cctx)
+			err := k.Ready(cctx, p.Pid())
 			cancel()
 			k.mu.Lock()
 			was := k.ready

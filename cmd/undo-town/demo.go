@@ -111,6 +111,18 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	log.Info("the baked town is in place", "after", time.Since(began).Round(time.Millisecond))
+	// A container stopped uncleanly (docker kill, out of memory) leaves
+	// Postgres's lock files behind. Started again, a process of ours may get the
+	// very pid written in them, and Postgres would then refuse to start for
+	// good, taking it for another postmaster. This is process 1 just started and
+	// nothing else runs yet, so they can only be stale. (Not done when the
+	// supervisor restarts Postgres inside a running container: old backends may
+	// still be alive then, and the lock files keep a second postmaster off them.)
+	if err := demo.ClearPostgresLocks(filepath.Join(live, "pg"), socket); err != nil {
+		cancel()
+		<-served
+		return err
+	}
 	supervised := make(chan error, 1)
 	go func() { supervised <- sup.Run(ctx) }()
 	err = <-served
@@ -137,8 +149,8 @@ func copyBaked(fresh, live string) error {
 	return os.Rename(tmp, live)
 }
 
-func httpReady(u string) func(ctx context.Context) error {
-	return func(ctx context.Context) error {
+func httpReady(u string) func(ctx context.Context, pid int) error {
+	return func(ctx context.Context, _ int) error {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
 			return err

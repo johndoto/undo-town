@@ -24,6 +24,8 @@ type proc struct {
 
 func (p *proc) Done() <-chan struct{} { return p.done }
 
+func (p *proc) Pid() int { return p.p.Pid }
+
 func (p *proc) Signal(sig os.Signal) error {
 	select {
 	case <-p.done:
