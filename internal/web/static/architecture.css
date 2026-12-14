@@ -155,11 +155,17 @@ main.how {
   color: #7a4f2f;
   font-size: 12.5px;
   font-weight: 650;
+  line-height: 1.33;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  /* Always room for two lines, so a sign (and the whole diagram with it) doesn't
+     grow when its line gets longer. tools/fitcheck.mjs checks it. */
+  min-height: calc(2lh + 5px);
 }
+/* The undo sign is wide: one line, cut with "..." (the whole line is its tooltip). */
+#b-undo .now { -webkit-line-clamp: 1; min-height: 0; }
 
 /* A part lights up in the colour of whatever is passing through it. */
 .block.lit { outline: 3px solid var(--lit, var(--gold)); outline-offset: 1px; }
