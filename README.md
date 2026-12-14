@@ -412,6 +412,9 @@ docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BE
 | `PUBLIC_MODE` | `1` or `true` switches public mode on. Unset, or `0`, everything behaves as above |
 | `BEHIND_PROXY` | `1` when Cloudflare (or another proxy you trust) is in front and sets `CF-Connecting-IP`. Only then is that header believed, because anybody can send it |
 | `STREAM_IDLE` | How long a live stream lasts before it is closed, such as `10m` (the default) or `30s` |
+| `RESET_EVERY` | How long a town lives before it starts afresh: `30m` in public mode unless set, at least `10s`, or `0` for never. Unset without public mode: never |
+| `RESET_HISTORY_MB` | Start afresh sooner once the history passes this many MB (a million bytes): `64` in public mode unless set, or `0` for no limit |
+| `IDLE_PAUSE` | How long the townsfolk go on with no page open before they doze off: `1m` unless set, or `0` for never. Public mode only |
 
 What public mode changes, and why ([`internal/web/public.go`](internal/web/public.go)):
 
@@ -444,6 +447,42 @@ What public mode changes, and why ([`internal/web/public.go`](internal/web/publi
 The tests in [`internal/web/public_test.go`](internal/web/public_test.go) prove each of these rules, and that none of
 them applies with `PUBLIC_MODE` unset. `TestDisastersStayWithinTheirReach` (a Postgres test) checks that each
 disaster's count is at least what it really changes, and that one over the cap changes nothing.
+
+### Fresh every half hour, asleep when nobody watches
+
+**The town starts afresh.** Whatever strangers do to it, a public town is never older than half an hour: after
+`RESET_EVERY` of running, the supervisor stops the townsfolk, the recorder and Postgres in order, throws the running
+town away and copies the baked one again, then starts them again, the same way a new container starts. It
+does so sooner if the history folder grows past `RESET_HISTORY_MB`, so the small container's disk never fills
+up; its size is looked at every 5 seconds. The town's age is kept in the running town's folder, so a container
+that is stopped and started again keeps its town only if it isn't due yet. ([`internal/demo/resets.go`](internal/demo/resets.go))
+
+**The page says when.** The front door answers `GET /api/fresh` with which town this is and how long until the
+next fresh start (`{"ready":true,"town":…,"in":<ms>,"every":<ms>,"maxHistory":<bytes>}`). Under the disasters the
+page says "The town starts afresh in 12 minutes, so do your worst.", counting seconds in the last minute. When the
+time comes, it says it is making a fresh town, waits for it, and loads it by itself: the visitor doesn't need to
+reload. A fresh start that came early, because of the size limit, is noticed the same way, from the lost live stream.
+Without resets (`docker compose up`, or the image without public mode) the page says nothing about them.
+
+**The townsfolk doze off when nobody watches.** Once no page has had a live stream open for `IDLE_PAUSE`, the
+recorder flips the same switch as the Pause button, marked as a pause nobody chose (`asleep` in
+`townsfolk.pauses`). The container then does next to nothing, and the history doesn't fill with a town living its
+life for nobody. The moment somebody opens a page they wake, before the page hears anything, so it never shows
+them asleep. A pause that somebody chose with the button is left alone: only Resume ends that. A page that is
+itself dozing (see `STREAM_IDLE`) has no stream open, so it counts as nobody. On the timeline, dozes are folded
+away like other quiet time; hovering one says "Townsfolk asleep, as nobody was watching". ([`internal/web/idle.go`](internal/web/idle.go))
+
+**Tests.** `TestTheTownStartsFreshAfterItsTime`, `TestTheTownStartsFreshSoonerWhenTheHistoryIsTooBig` and
+`TestAKeptTownKeepsItsAge` run the reset loop on real folders with a pretend clock. `TestTheTownsfolkDozeWhenNobodyWatchesAndWakeForAVisitor`
+opens and closes real live streams against pretend townsfolk, `TestDozing` (a Postgres test) checks the switch
+itself, and `internal/web/fresh_test.mjs` the page's countdown and how it follows the town. To see it all for real,
+start the image with short times and run `tools/freshcheck.mjs`, which checks with no page open, opens one in a
+headless browser, presses the red button, and waits for the fresh town:
+
+```
+docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s undo-town-demo
+node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15
+```
 
 ## Kill it, and measure it
 
@@ -633,6 +672,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable, and that the diagram keeps its size when the signs' live lines get longer (`node tools/fitcheck.mjs`) |
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
 | `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`) |
+| `tools/freshcheck.mjs` | Checks the public demo's fresh starts and its dozing townsfolk in a headless browser (see [Fresh every half hour](#fresh-every-half-hour-asleep-when-nobody-watches)) |
 | `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
 | `docs` | The clips and the pictures in this README |
 
@@ -643,7 +683,8 @@ with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; dock
 
 The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
 (8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
-`PUBLIC_MODE`, `BEHIND_PROXY` and `STREAM_IDLE` are for running it on a website: see [Public mode](#public-mode).
+`PUBLIC_MODE`, `BEHIND_PROXY`, `STREAM_IDLE`, `RESET_EVERY`, `RESET_HISTORY_MB` and `IDLE_PAUSE` are for running it
+on a website: see [Public mode](#public-mode).
 
 ## Tests
 

@@ -132,7 +132,7 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 		Prepare: func() error {
 			if first {
 				first = false
-				log.Info("the baked town is in place", "after", time.Since(began).Round(time.Millisecond))
+				log.Info("the town is in place", "after", time.Since(began).Round(time.Millisecond))
 			}
 			// A container stopped uncleanly (docker kill, out of memory) leaves
 			// Postgres's lock files behind. Started again, a process of ours may

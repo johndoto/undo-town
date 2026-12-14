@@ -1,0 +1,112 @@
+// Checks the public demo's fresh starts and its sleepy townsfolk, in a headless
+// browser (nothing appears on screen), on a demo container started with short
+// times, for example:
+//
+//   docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 \
+//     -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s undo-town-demo
+//   node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15 [--shots folder]
+//
+// With no page open, the townsfolk must doze off after the idle time (a pause
+// marked asleep, in psql). Opening the town page must wake them, and the page
+// must say when the town starts afresh. Then it presses the red button, so
+// there are no buildings, and leaves the page open: when the time is up the page
+// must load the fresh town by itself, with every building back, and say the
+// next fresh start is a whole period away. Closed again, the townsfolk must doze
+// off again. It exits non-zero if anything is wrong.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { open, sleep } from './browser.mjs';
+
+const args = process.argv.slice(2);
+const opt = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
+const base = opt('url', 'http://127.0.0.1:8099');
+const container = opt('container', 'undo-town-fresh');
+const idle = Number(opt('idle', '15')) * 1000;
+const shots = opt('shots', '');
+if (shots) mkdirSync(shots, { recursive: true });
+
+const problems = [];
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) problems.push(what);
+};
+const psql = (sql) => execFileSync('docker', ['exec', container, 'psql', '-Atc', sql], { encoding: 'utf8' }).trim();
+const dozing = () => psql('SELECT count(*) FROM townsfolk.pauses WHERE ended IS NULL AND asleep') === '1';
+const buildings = () => Number(psql('SELECT count(*) FROM buildings'));
+const fresh = async () => (await fetch(`${base}/api/fresh`)).json();
+async function until(what, ok, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (await ok()) return true;
+  check(false, what);
+  return false;
+}
+
+for (const end = Date.now() + 30_000; ; await sleep(250)) {
+  const res = await fetch(`${base}/healthz`).catch(() => null);
+  if (res?.ok) break;
+  if (Date.now() > end) throw new Error('the town never became live');
+}
+const baked = buildings();
+const first = await fresh();
+console.log(`town ${first.town}, ${baked} buildings, fresh again in ${Math.round(first.in / 1000)} s`);
+if (first.in < 60_000) throw new Error('start this right after the container, or with a longer RESET_EVERY: the check needs a minute before the reset');
+
+// 1. Nobody watching: they doze off.
+if (await until('the townsfolk doze off with no page open', dozing, idle + 10_000)) check(true, 'the townsfolk dozed off with no page open');
+
+// 2. Somebody opens the page: they wake, and the page says when the town starts afresh.
+const page = await open({ width: 1366, height: 768 });
+const shot = async (name) => {
+  if (!shots) return;
+  const { data } = await page.call('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(shots, name), Buffer.from(data, 'base64'));
+};
+await page.call('Page.navigate', { url: `${base}/?hour=12` });
+const opened = Date.now();
+if (await until('the townsfolk wake when a page opens', () => !dozing(), 5000)) check(true, `the townsfolk woke ${Date.now() - opened} ms after the page was opened`);
+await until('the page says when the town starts afresh', () => page.evaluate(`!document.getElementById('fresh').hidden && /starts afresh in \\d+ minutes?/.test(document.getElementById('fresh').textContent)`), 5000);
+check(await page.evaluate(`document.getElementById('hushed').hidden`), 'the page shows no pause sign');
+console.log('     says:', await page.evaluate(`document.getElementById('fresh').textContent`));
+await shot('fresh-1-open.png');
+
+// 3. A disaster, then the fresh start with the page open.
+await page.evaluate(`window.beforeFresh = true; document.querySelector('.disaster.worst').click()`);
+await until('the red button deleted the buildings', () => buildings() === 0, 5000);
+check(buildings() === 0, 'the red button deleted every building');
+await sleep(1500);
+await shot('fresh-2-disaster.png');
+const left = (await fresh()).in;
+console.log(`     waiting ${Math.round(left / 1000)} s for the fresh start`);
+await sleep(Math.max(0, left - 20_000));
+await shot('fresh-3-soon.png');
+const soon = await page.evaluate(`document.getElementById('fresh').textContent`);
+check(/in \d+ seconds?\./.test(soon), `in the last minute it counts seconds: "${soon}"`);
+let sawMaking = false;
+const reloaded = await until('the page loads the fresh town by itself', async () => {
+  const s = await page.evaluate(`JSON.stringify({ old: window.beforeFresh === true, status: document.getElementById('status')?.textContent ?? '', fresh: document.getElementById('fresh')?.textContent ?? '' })`).then(JSON.parse).catch(() => null);
+  if (s && /fresh town/i.test(s.status + s.fresh)) sawMaking = true;
+  return s && !s.old;
+}, left + 30_000);
+if (reloaded) {
+  check(true, 'the page loaded the fresh town by itself');
+  check(sawMaking, 'meanwhile it said it was making a fresh town');
+  await until('the fresh town is live on the page', () => page.evaluate(`document.getElementById('status').textContent === 'Recording'`), 10_000);
+  await sleep(2000);
+  await shot('fresh-4-after.png');
+  const now = await fresh();
+  check(now.town !== first.town, 'the front door has a new town');
+  check(now.in > now.every - 60_000, `the next fresh start is a whole period away (${Math.round(now.in / 1000)} s)`);
+  // The townsfolk are awake in the new town, and may have built or knocked down one already.
+  const back = buildings();
+  check(Math.abs(back - baked) <= 2, `the buildings are back (${back}, ${baked} in the baked town)`);
+  const shown = await page.evaluate(`document.querySelectorAll('#feed li').length`);
+  check(shown > 0, `the page lists the fresh town's history (${shown} entries)`);
+}
+await page.close();
+
+// 4. Nobody watching again: they doze off again.
+const closed = Date.now();
+if (await until('the townsfolk doze off again once the page is closed', dozing, idle + 15_000)) check(true, `the townsfolk dozed off again ${Math.round((Date.now() - closed) / 1000)} s after the page was closed`);
+
+console.log(problems.length ? `\n${problems.length} problem(s)` : '\nall checks passed');
+process.exit(problems.length ? 1 : 0);
