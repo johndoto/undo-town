@@ -5,3 +5,4 @@ node_modules/
 .godot/
 target/
 dist/
+history-data/

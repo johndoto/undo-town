@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Undo Town</title>
+  <meta name="description" content="A little town that lives in a real Postgres database, with every change on record.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header>
+    <h1><canvas id="logo" role="img" aria-label="Undo Town"></canvas></h1>
+    <p class="tagline">A little town in a real Postgres database. Every change goes on record.</p>
+    <a class="how-link" href="/architecture" title="See how a change travels from Postgres to this page, and an undo back, live">How it works</a>
+    <button type="button" id="hush" class="hush" aria-pressed="false" hidden>Pause the townsfolk</button>
+    <p id="status" class="status" role="status" data-state="starting">Starting</p>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="The town">
+      <div class="frame">
+        <div id="notices" role="alert"></div>
+        <canvas id="town" role="img" aria-label="A pixel town seen from above, drawn from the database as it is right now"></canvas>
+        <p id="then" class="then" hidden></p>
+        <p id="hushed" class="hushed" hidden></p>
+        <p id="waiting" class="waiting">Looking for the town</p>
+        <div id="tip" class="tip" hidden></div>
+        <div id="oops" class="oops" hidden></div>
+      </div>
+      <div class="player" role="group" aria-label="Rewind">
+        <div id="span" class="span" role="group" aria-label="How far back the slider goes">
+          <button type="button" data-span="600" aria-pressed="true">10 min</button>
+          <button type="button" data-span="3600" aria-pressed="false">1 hour</button>
+          <button type="button" data-span="0" aria-pressed="false">All</button>
+        </div>
+        <button type="button" id="back" class="step" title="One change back (Left arrow)" aria-label="One change back"></button>
+        <div id="timeline" class="timeline" tabindex="0" role="slider" aria-label="Time" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="1000"></div>
+        <button type="button" id="forth" class="step" title="One change forward (Right arrow)" aria-label="One change forward"></button>
+        <button type="button" id="live" class="live" title="Back to now (Esc)">Live</button>
+      </div>
+      <div class="deeds">
+        <div id="disasters" class="disasters" role="group" aria-label="Disasters. Each one really happens, and each can be undone."></div>
+        <div id="past" class="past" inert>
+          <p><b id="past-when"></b> <span id="past-what"></span></p>
+          <div id="past-tables" class="past-tables"></div>
+        </div>
+      </div>
+      <div class="strip">
+        <dl class="numbers">
+          <div title="Rows changed per second, averaged over the last ten seconds">
+            <dt>Changes a second</dt><dd id="n-rate">-</dd>
+          </div>
+          <div title="Time from the commit in Postgres until the change was safely on disk, for the newest transaction">
+            <dt>Commit to disk</dt><dd id="n-delay">-</dd>
+          </div>
+          <div title="Time to rebuild every table as it was, for the newest moment that the slider asked for">
+            <dt>Last rewind</dt><dd id="n-rewind">-</dd>
+          </div>
+          <div title="Records in the history files, one for each transaction">
+            <dt>On record</dt><dd id="n-records">-</dd>
+          </div>
+          <div title="Size of the history files and the snapshots together">
+            <dt>Disk used</dt><dd id="n-disk">-</dd>
+          </div>
+        </dl>
+        <p class="try">Or do it by hand, in <code>docker compose exec db psql -U town town</code></p>
+      </div>
+    </section>
+
+    <section id="story" class="diary story" aria-labelledby="story-title" hidden>
+      <div class="diary-head">
+        <h2 id="story-title">What happened to this</h2>
+        <button type="button" class="story-back" title="Back to everything (Esc)">Close</button>
+      </div>
+      <div class="story-top">
+        <canvas class="portrait" width="84" height="66" aria-hidden="true"></canvas>
+        <div>
+          <p class="story-name"></p>
+          <div class="facts"></div>
+        </div>
+      </div>
+      <div class="story-then" hidden></div>
+      <ol class="story-list" tabindex="0" aria-label="Every change to it, newest first"></ol>
+      <p class="diary-foot">Click a time to see the town back then, and to put this back as it was.</p>
+    </section>
+
+    <section id="diary" class="diary" aria-labelledby="diary-title">
+      <div class="diary-head">
+        <h2 id="diary-title">What happened</h2>
+        <div class="filter" role="group" aria-label="Which changes to list">
+          <button type="button" data-min="0" aria-pressed="true">All</button>
+          <button type="button" data-min="5" aria-pressed="false" title="Only changes that touched five rows or more">Big ones</button>
+        </div>
+      </div>
+      <ol id="feed" tabindex="0" aria-label="Changes, newest first"></ol>
+      <p class="diary-foot">If it's listed here, it's already on disk.</p>
+    </section>
+  </main>
+</body>
+</html>

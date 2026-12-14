@@ -1,0 +1,719 @@
+:root {
+  --ink: #3a2b38;
+  --soft: #6d5a66;
+  --paper: #fbf3df;
+  --paper-2: #f1e4c6;
+  --line: #dcc9a3;
+  --dusk: #33273a;
+  --dusk-2: #46364c;
+  --wood: #8d6748;
+  --wood-dark: #5f4435;
+  --red: #b3403c;
+  --gold: #ffd977;
+  --green: #4a7f43;
+  color-scheme: light;
+  font: 15px/1.4 ui-rounded, "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body { height: 100%; }
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--dusk);
+  color: var(--paper);
+}
+
+button, code { font: inherit; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* --- Top bar --- */
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px 18px 8px;
+}
+
+h1 { line-height: 0; }
+#logo { height: 30px; image-rendering: pixelated; }
+.tagline { color: #cdbccb; flex: 1; }
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--dusk-2);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--gold);
+}
+
+.status[data-state="recording"]::before { background: #ee6a5f; animation: blink 2s steps(2, jump-none) infinite; }
+@keyframes blink { to { opacity: .35; } }
+
+/* The way to the architecture page. */
+.how-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 4px;
+  background: var(--dusk-2);
+  color: var(--paper);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.how-link::before { content: ""; width: 10px; height: 8px; background: linear-gradient(var(--gold) 0 2px, transparent 2px 3px, var(--gold) 3px 5px, transparent 5px 6px, var(--gold) 6px); }
+.how-link:hover { background: #5b4862; }
+
+/* Pause the townsfolk. Cool blue, like the paused stretches on the slider. */
+.hush {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--dusk-2);
+  color: var(--paper);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hush:hover:not(:disabled) { background: #5b4862; }
+.hush:disabled { cursor: progress; opacity: .7; }
+.hush[hidden] { display: none; }
+.hush-icon {
+  width: 9px;
+  height: 10px;
+  background: linear-gradient(90deg, #bcd4f2 0 3px, transparent 3px 6px, #bcd4f2 6px);
+}
+.hush[data-paused="true"] { background: #8fb4e6; color: var(--ink); font-weight: 650; }
+.hush[data-paused="true"]:hover:not(:disabled) { background: #b0cbef; }
+.hush[data-paused="true"] .hush-icon { background: var(--ink); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+
+.hushed {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 5px;
+  border-left: 4px solid #8fb4e6;
+  background: rgba(36, 27, 34, .88);
+  color: var(--paper);
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.hushed b { color: #bcd4f2; }
+.hushed[hidden] { display: none; }
+.in-past .hushed { top: 22px; }
+
+/* --- Layout --- */
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 420px);
+  gap: 16px;
+  padding: 4px 18px 16px;
+}
+
+.stage {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The town keeps its shape and takes all the room it can get. */
+.frame {
+  --w: min(100%, (100vh - 238px) * 640 / 368);
+  position: relative;
+  align-self: center;
+  width: var(--w);
+  border: 4px solid var(--wood);
+  outline: 2px solid var(--wood-dark);
+  box-shadow: 0 0 0 4px var(--ink);
+  background: #86b760;
+  line-height: 0;
+}
+
+#town { width: 100%; aspect-ratio: 640 / 368; }
+
+.waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  line-height: 1.4;
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.waiting[hidden] { display: none; }
+
+.tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 260px;
+  padding: 7px 11px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  line-height: 1.35;
+  font-size: 14px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+.tip b { display: block; }
+.tip-more { margin-top: 3px; color: var(--soft); font-size: 13px; }
+
+/* --- Notices: things that must not be missed --- */
+
+#notices { position: absolute; z-index: 1; inset: 8px 8px auto; line-height: 1.4; }
+
+.notice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+}
+
+.notice button {
+  border: 2px solid var(--ink);
+  background: none;
+  color: inherit;
+  padding: 2px 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* --- The undo bar --- */
+
+.oops {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 14px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 8px 12px 16px;
+  background: var(--dusk);
+  color: var(--paper);
+  border: 3px solid var(--ink);
+  outline: 2px solid var(--gold);
+  box-shadow: 0 6px 0 rgb(40 28 40 / .35);
+  line-height: 1.35;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 130%);
+  transition: transform .28s cubic-bezier(.2, 1.3, .5, 1), opacity .2s, visibility 0s .3s;
+}
+
+.oops[hidden] { display: none; }
+.oops.in { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
+.oops-words { max-width: 560px; overflow-wrap: anywhere; }
+.oops-text { font-size: 16px; font-weight: 650; }
+.oops-more { font-size: 14px; color: #dccfda; margin-top: 2px; }
+.oops[data-state="done"] { outline-color: #8fce6f; }
+.oops[data-state="failed"] { outline-color: #ee8a7f; }
+
+.undo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 18px;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 0 #c08f35;
+  cursor: pointer;
+}
+
+.undo[hidden] { display: none; }
+.undo canvas { width: 22px; height: 20px; image-rendering: pixelated; }
+.undo:hover { background: #ffe6a3; }
+.undo:active, .undo:disabled { transform: translateY(3px); box-shadow: 0 1px 0 #c08f35; }
+.undo:disabled { opacity: .75; cursor: default; }
+
+.oops-close {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  color: #cdbccb;
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.oops-close:hover { color: var(--paper); }
+
+/* Its clock. Pointing at the bar stops it, so it never slips away from under you. */
+.oops-clock {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--gold);
+  transform-origin: left;
+  animation: run-out 30s linear forwards;
+}
+.oops[data-state="done"] .oops-clock { background: #8fce6f; }
+.oops[data-state="busy"] .oops-clock, .oops:hover .oops-clock, .oops:focus-within .oops-clock { animation-play-state: paused; }
+@keyframes run-out { to { transform: scaleX(0); } }
+
+/* --- The slider --- */
+
+.player { display: flex; align-items: stretch; gap: 8px; margin-top: -6px; } /* the knob sticks out into the gap */
+
+.timeline {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.timeline canvas { position: absolute; width: 100%; height: 100%; }
+
+.when {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% - 6px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 280px;
+  padding: 4px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
+.player button {
+  border: 0;
+  background: var(--dusk-2);
+  color: var(--paper);
+  cursor: pointer;
+  margin: 12px 0 15px; /* in line with the strip, not with the knob and the times */
+}
+.player button:hover:not(:disabled) { background: #5b4862; }
+
+.span { display: flex; gap: 2px; }
+.span button { font-size: 13px; padding: 0 9px; white-space: nowrap; }
+.span button[aria-pressed="true"] { background: #6b5573; font-weight: 650; }
+
+.step { width: 34px; display: grid; place-content: center; }
+.step canvas { width: 14px; image-rendering: pixelated; }
+.step:disabled { cursor: default; }
+.step:disabled canvas { opacity: .35; }
+
+.player .live { display: flex; align-items: center; gap: 7px; padding: 0 13px; font-weight: 700; }
+.live::before { content: ""; width: 9px; height: 9px; background: #ee6a5f; }
+.in-past .player .live { background: var(--gold); color: var(--ink); }
+.in-past .player .live:hover { background: #ffe6a3; }
+.in-past .live::before { background: #b3403c; }
+
+/* --- Looking at the past: an old film --- */
+
+#town { transition: filter .25s; }
+.in-past #town { filter: sepia(.5) saturate(.82) contrast(.96) brightness(1.02); }
+
+.frame::before, .frame::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 14px;
+  background: repeating-linear-gradient(90deg, transparent 0 7px, #f3e6c4 7px 15px, transparent 15px 22px) 0 50% / 22px 6px repeat-x, #241b22;
+  opacity: 0;
+  transform: translateY(-100%);
+  transition: transform .2s, opacity .2s;
+  pointer-events: none;
+}
+.frame::after { inset: auto 0 0; transform: translateY(100%); }
+.in-past .frame::before, .in-past .frame::after { opacity: 1; transform: none; }
+.frame { overflow: clip; }
+
+.then {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  left: 0;
+  padding: 0 14px 4px 12px;
+  background: #241b22;
+  color: var(--gold);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.then[hidden] { display: none; }
+
+/* What you can do takes turns with a word about the past, in the same place. */
+.deeds { display: grid; grid-template-columns: minmax(0, 1fr); }
+.deeds > * { grid-area: 1 / 1; transition: opacity .15s, visibility .15s; }
+.deeds > [inert] { opacity: 0; visibility: hidden; }
+
+.past {
+  align-self: stretch;
+  padding: 5px 14px 6px;
+  background: var(--dusk-2);
+  border-left: 4px solid var(--gold);
+  overflow: hidden;
+}
+.past p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.past b { color: var(--gold); font-variant-numeric: tabular-nums; }
+
+.past-tables { display: flex; align-items: center; gap: 6px; margin-top: 1px; font-size: 14px; color: #dccfda; white-space: nowrap; }
+.past-tables > span { overflow: hidden; text-overflow: ellipsis; margin-right: 4px; }
+.past-tables button {
+  flex: none;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  padding: 1px 9px 2px;
+  cursor: pointer;
+}
+.past-tables button:hover { background: #ffe6a3; }
+.past-tables button span { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* --- Disasters --- */
+
+.disasters { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+
+.disaster {
+  --edge: #8f5a3d;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 12px 7px;
+  border: 0;
+  background: #c98a5f;
+  color: #2d1f2b;
+  text-align: left;
+  line-height: 1.3;
+  box-shadow: 0 4px 0 var(--edge);
+  cursor: pointer;
+}
+
+.disaster .label { display: block; font-weight: 700; white-space: nowrap; }
+.disaster code { display: block; padding: 0; background: none; color: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.disaster:hover { filter: brightness(1.08); }
+.disaster:active, .disaster:disabled { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
+
+.disaster:nth-child(2) { flex-grow: 1.4; } /* room for its whole UPDATE */
+
+.disaster.worst {
+  --edge: #6f1f22;
+  background: #c8393a;
+  color: #fff;
+}
+.disaster.worst .label { font-size: 18px; line-height: 1.15; }
+.disaster.worst { min-width: max-content; } /* its name never touches its edges */
+
+/* --- Numbers under the town --- */
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+
+.numbers { display: flex; gap: 26px; }
+.numbers dt { font-size: 13px; color: #cdbccb; }
+.numbers dd { font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; min-width: 4.2ch; white-space: nowrap; }
+
+.try { font-size: 13px; color: #cdbccb; flex: 1 1 300px; }
+.try code { white-space: nowrap; } /* a command is copied whole, so it is never broken in two */
+
+code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px;
+  background: var(--dusk-2);
+  color: var(--paper);
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+/* --- The list --- */
+
+.diary {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  border: 4px solid var(--wood);
+  outline: 2px solid var(--wood-dark);
+  box-shadow: 0 0 0 4px var(--ink);
+}
+
+.diary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 8px 14px;
+  border-bottom: 2px solid var(--line);
+}
+
+h2 { font-size: 17px; }
+
+.filter { display: flex; }
+
+.filter button {
+  border: 2px solid var(--wood);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.filter button + button { margin-left: -2px; }
+.filter button[aria-pressed="true"] { background: var(--wood-dark); border-color: var(--wood-dark); color: var(--paper); }
+
+#feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  scrollbar-color: var(--wood) transparent;
+}
+
+.diary-foot {
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--soft);
+  border-top: 2px solid var(--line);
+}
+
+.entry { border-bottom: 1px solid var(--paper-2); }
+.entry.fresh { animation: arrive .35s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(-12px); background: #fff3c4; } }
+
+.entry > .what {
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 5px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry > .what:hover { background: var(--paper-2); }
+.entry > .what:focus-visible { outline-offset: -3px; outline-color: var(--red); }
+.entry canvas { image-rendering: pixelated; justify-self: center; }
+.entry .text { overflow-wrap: anywhere; }
+.entry time { font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
+.entry.big { background: #fadfce; }
+.entry.big > .what:hover { background: #f5d0ba; }
+.entry.undoing { background: #e2efcf; }
+.entry.undoing > .what:hover { background: #d5e6bd; }
+.entry.undoing .text { font-weight: 650; }
+
+.badge {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 0 6px;
+  background: var(--green);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.badge[hidden] { display: none; }
+
+.undo-entry {
+  border: 2px solid var(--wood-dark);
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  padding: 2px 12px;
+  cursor: pointer;
+}
+.undo-entry[hidden] { display: none; }
+.undo-entry:hover { background: #ffe6a3; }
+.entry > .undo-entry { margin: 0 0 9px 51px; }
+.details .undo-entry { margin-top: 8px; }
+.entry.big .text { font-weight: 650; }
+.entry.special { background: #fdeab5; }
+.entry.special .text { font-weight: 650; }
+
+.details {
+  padding: 2px 12px 12px 51px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.details ul { list-style: none; padding: 0; max-height: 260px; overflow-y: auto; }
+.details li { padding: 3px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
+.details .op { font-weight: 650; }
+.details .op-delete, .details .op-truncate { color: var(--red); }
+.details .op-insert { color: #356a30; }
+.details s { color: var(--soft); text-decoration-thickness: 1px; }
+.details .col { color: var(--soft); margin-left: 5px; }
+.details .where { color: var(--soft); margin-top: 6px; }
+
+.empty { padding: 24px 16px; color: var(--soft); }
+
+.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #8a4a1c;
+  text-align: left;
+  text-decoration: underline 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link:hover { color: var(--red); }
+
+/* --- What happened to this --- */
+
+.diary[hidden], .story-then[hidden] { display: none; }
+
+.story-back {
+  border: 2px solid var(--wood);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  padding: 2px 12px;
+  cursor: pointer;
+}
+.story-back:hover { background: var(--paper-2); }
+
+.story-top { display: flex; gap: 14px; align-items: center; padding: 12px 14px; border-bottom: 2px solid var(--line); }
+.story-top > div { min-width: 0; }
+.portrait { flex: none; width: 126px; height: 99px; image-rendering: pixelated; }
+.story-name { font-size: 19px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.facts { font-size: 14px; margin-top: 3px; }
+
+.story-then { padding: 9px 14px 12px; background: #fdeab5; border-bottom: 2px solid var(--line); font-size: 14px; }
+.put-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 5px 14px;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 3px 0 #c08f35;
+  cursor: pointer;
+}
+.put-back canvas { width: 22px; height: 20px; image-rendering: pixelated; }
+.put-back:hover { background: #ffe6a3; }
+.put-back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c08f35; }
+
+.story-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  list-style: none;
+  padding: 0;
+  scrollbar-color: var(--wood) transparent;
+}
+
+.change { padding: 8px 14px 10px 10px; border-bottom: 1px solid var(--line); border-left: 4px solid transparent; }
+.change.by-hand { background: #fadfce; }
+.change.undoing { background: #e2efcf; }
+.change.fresh { animation: arrive .35s ease-out; }
+.change.later > * { opacity: .5; }
+.change.here { border-left-color: #c08f35; }
+.change-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.change-head b { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.when-link { flex: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+.change-foot { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+.change .undo-entry { flex: none; }
+.aside { font-size: 13px; line-height: 1.35; color: var(--soft); }
+
+.cols { font-size: 14px; }
+.cols > div { display: flex; gap: 8px; }
+.cols dt { flex: none; min-width: 46px; color: var(--soft); }
+.cols dd { min-width: 0; overflow-wrap: anywhere; }
+.cols s { color: var(--soft); text-decoration-thickness: 1px; }
+.cols .to { color: var(--soft); }
+.cols.all { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 13px; }
+.cols.all > div { gap: 5px; }
+.cols.all dt { min-width: 0; }
+.cols.all.gone dd { text-decoration: line-through 1px; }
+.dab { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border: 1px solid var(--ink); vertical-align: -1px; }
+
+/* --- Narrow windows: the list goes below --- */
+
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  main { display: flex; flex-direction: column; }
+  .frame { --w: 100%; }
+  .tagline { display: none; }
+  header { justify-content: space-between; }
+  .numbers { flex-wrap: wrap; gap: 10px 26px; }
+  .diary { height: 70vh; }
+  .disaster { flex-basis: 40%; }
+  .past p { white-space: normal; }
+  .player { flex-wrap: wrap; }
+  .player .timeline { order: -1; flex: 1 0 100%; }
+  .player button { margin: 0; min-height: 30px; }
+  .player .live { margin-left: auto; }
+  .oops { gap: 10px; }
+}
+
+@media (max-width: 1250px) and (min-width: 901px) {
+  .frame { --w: min(100%, (100vh - 256px) * 640 / 368); }
+  .disasters { gap: 10px 8px; }
+  .disaster { padding: 6px 9px 7px; }
+  .disaster:nth-child(n) { flex-basis: auto; } /* each gets what its name needs */
+  .disaster code { width: 0; min-width: 100%; }
+  .disaster .label { font-size: 14px; }
+  .disaster.worst .label { font-size: 16px; line-height: 1.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *:not(.oops-clock), ::before, ::after { animation: none !important; }
+  .oops { transition: none; }
+}
