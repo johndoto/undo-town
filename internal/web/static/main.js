@@ -1,3 +1,4 @@
+import { DOZING } from './awake.js';
 import { applyRecord, connect, rowsThatDiffer, tablesOf } from './data.js';
 import { el, Feed } from './feed.js';
 import { NOTHING, Oops, strike } from './oops.js';
@@ -55,6 +56,7 @@ connect({
     townsfolk.hear(s.townsfolk);
   },
   lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
+  dozing: () => setStatus('dozing', DOZING),
 });
 
 // --- What happened to this ---
@@ -195,8 +197,10 @@ async function offerLatest() {
 }
 
 // How to reach psql depends on how the town runs (Compose, or one container).
-fetch('/api/about').then((r) => r.json()).then(({ psql }) => {
-  if (psql) document.querySelector('.try code').textContent = psql;
+// In the public demo nobody outside can reach psql, so the hint goes.
+fetch('/api/about').then((r) => r.json()).then(({ psql, public: open }) => {
+  if (open) document.querySelector('.try').hidden = true;
+  else if (psql) document.querySelector('.try code').textContent = psql;
 }).catch(() => {});
 
 for (const d of await (await fetch('/api/disasters')).json()) {

@@ -300,3 +300,26 @@ func TestRestoreInABusyTown(t *testing.T) {
 		}
 	}
 }
+
+// With a cap on rows, an undo or restore over it changes nothing and says so,
+// while one row of the same big change can still be taken back.
+func TestCapOnRows(t *testing.T) {
+	l := newLab(t)
+	then, before := l.store.Last(), l.look()
+	id := l.one(`SELECT min(id) FROM trees WHERE size <> 3`)
+	seq := l.do(`UPDATE trees SET size = 3 WHERE size <> 3`)
+	after := l.look()
+
+	l.undo.MaxRows = 2
+	l.problem("at most 2")(l.undo.Undo(l.ctx, seq))
+	l.problem("at most 2")(l.undo.RestoreTable(l.ctx, then, "trees"))
+	l.same(after)
+
+	r := l.repaired(l.undo.UndoRow(l.ctx, seq, "trees", []string{id}))
+	if len(r.Changes) != 1 {
+		t.Errorf("one row's undo changed %d rows", len(r.Changes))
+	}
+	l.undo.MaxRows = 0
+	l.repaired(l.undo.RestoreTable(l.ctx, then, "trees"))
+	l.same(before)
+}

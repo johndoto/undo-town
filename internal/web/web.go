@@ -40,9 +40,15 @@ type Server struct {
 	// status is how the recorder is doing, for /healthz. A field, so tests can
 	// pretend.
 	status func() recorder.Status
+	// strikeWith runs a disaster, changing at most maxRows rows (0: no cap). A
+	// field, so tests can pretend.
+	strikeWith func(ctx context.Context, id string, maxRows int64) (int64, error)
 
 	// PSQLHint is the command the page offers for typing SQL by hand.
 	PSQLHint string
+
+	public  Public   // see public.go. Off unless GoPublic was called.
+	limiter *limiter // for public mode's rate limits
 
 	signals  *signals     // requests on their way, for the architecture page
 	watching atomic.Int64 // live streams open right now
@@ -53,7 +59,55 @@ type Server struct {
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status, PSQLHint: "docker compose exec db psql -U town town"}
+	s := &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status, PSQLHint: "docker compose exec db psql -U town town"}
+	s.strikeWith = s.strikeInDatabase
+	return s
+}
+
+// GoPublic switches public mode on (see public.go), if p.On. Call it before
+// Handler.
+func (s *Server) GoPublic(p Public) {
+	if !p.On {
+		return
+	}
+	s.public = p
+	s.limiter = newLimiter(p.PerClient, p.Overall)
+	s.undo.MaxRows = p.MaxRows
+	s.PSQLHint = "" // nobody outside can reach psql
+}
+
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+// routes lists everything the page may ask for. The POSTs are the only requests
+// that change the database, and none of them takes SQL: see TestPostsTakeNoSQL.
+func (s *Server) routes(files fs.FS) []route {
+	return []route{
+		{"GET /", http.FileServerFS(files).ServeHTTP},
+		// How it all fits together, with the town's real changes travelling the diagram.
+		{"GET /architecture", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "architecture.html") }},
+		{"GET /town.map", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			fmt.Fprint(w, town.Map)
+		}},
+		{"GET /api/state", s.state},
+		{"GET /api/timeline", s.timeline},
+		{"GET /api/history", s.history},
+		{"GET /api/events", s.events},
+		{"GET /api/about", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"psql": s.PSQLHint, "public": s.public.On})
+		}},
+		{"GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) }},
+		{"POST /api/disasters/{id}", s.strike},
+		{"GET /api/row", s.row},
+		{"POST /api/undo/{seq}", s.takeBack},
+		{"POST /api/restore/{seq}", s.restore},
+		{"GET /api/townsfolk", s.townsfolkState},
+		{"POST /api/townsfolk/pause", s.pauseTownsfolk(true)},
+		{"POST /api/townsfolk/resume", s.pauseTownsfolk(false)},
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -62,37 +116,24 @@ func (s *Server) Handler() http.Handler {
 		panic(err)
 	}
 	page := http.NewServeMux()
-	page.Handle("GET /", http.FileServerFS(files))
-	// How it all fits together, with the town's real changes travelling the diagram.
-	page.HandleFunc("GET /architecture", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, files, "architecture.html")
-	})
-	page.HandleFunc("GET /town.map", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprint(w, town.Map)
-	})
-	page.HandleFunc("GET /api/state", s.state)
-	page.HandleFunc("GET /api/timeline", s.timeline)
-	page.HandleFunc("GET /api/history", s.history)
-	page.HandleFunc("GET /api/events", s.events)
-	page.HandleFunc("GET /api/about", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"psql": s.PSQLHint}) })
-	page.HandleFunc("GET /api/disasters", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, town.Disasters) })
-	page.HandleFunc("POST /api/disasters/{id}", s.strike)
-	page.HandleFunc("GET /api/row", s.row)
-	page.HandleFunc("POST /api/undo/{seq}", s.takeBack)
-	page.HandleFunc("POST /api/restore/{seq}", s.restore)
-	page.HandleFunc("GET /api/townsfolk", s.townsfolkState)
-	page.HandleFunc("POST /api/townsfolk/pause", s.pauseTownsfolk(true))
-	page.HandleFunc("POST /api/townsfolk/resume", s.pauseTownsfolk(false))
+	for _, r := range s.routes(files) {
+		page.HandleFunc(r.pattern, r.handler)
+	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /metrics", s.metrics)
 	// For a supervisor or Docker: 200 only while the change feed is being followed.
 	mux.HandleFunc("GET /healthz", s.health)
 	// There are no logins, so any page on the web could try to send a visitor's
 	// browser here. Requests that change something must come from our own page.
-	mux.Handle("/", localOnly(http.NewCrossOriginProtection().Handler(page)))
-	return mux
+	guarded := http.NewCrossOriginProtection().Handler
+	if !s.public.On {
+		mux.HandleFunc("GET /metrics", s.metrics)
+		mux.Handle("/", localOnly(guarded(page)))
+		return mux
+	}
+	// Public: /metrics is left out, so it is a 404 like any other unknown path.
+	mux.Handle("/", anyHost(guarded(s.public.limited(s.limiter, page))))
+	return s.public.sized(mux)
 }
 
 // localOnly turns away requests for any other host name. There are no logins, so
@@ -108,9 +149,7 @@ func localOnly(next http.Handler) http.Handler {
 			http.Error(w, "Undo Town only answers on localhost.", http.StatusForbidden)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "no-cache")
+		safeHeaders(w)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -612,8 +651,24 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		rows = 3
 		_, heard, signal = s.signals.since(^uint64(0))
 	}
-	s.watching.Add(1)
+	open := s.watching.Add(1)
 	defer s.watching.Add(-1)
+	if s.public.On && open > s.public.MaxStreams {
+		// The page tries again by itself a little later.
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "The town has as many visitors as it can take just now.", http.StatusServiceUnavailable)
+		return
+	}
+	// In public mode a stream ends after a while, so that pages left open
+	// with nobody looking don't keep their place for ever. The page opens a
+	// new one at once if somebody is using it, and otherwise waits until
+	// somebody does. Locally there is no end: idle never fires.
+	var idle <-chan time.Time
+	if s.public.On {
+		t := time.NewTimer(s.public.StreamIdle)
+		defer t.Stop()
+		idle = t.C
+	}
 	if id, err := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64); err == nil {
 		after = id // the browser reconnected by itself
 	}
@@ -677,15 +732,20 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if send("stats", 0, s.stats()) != nil {
 				return
 			}
+		case <-idle:
+			send("bye", after, s.public.StreamIdle.Milliseconds())
+			out.Flush()
+			return
 		}
 	}
 }
 
-// Serve answers on addr until ctx ends.
-func Serve(ctx context.Context, addr string, h http.Handler) error {
-	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second,
-		// Streams never end by themselves, so end them together with ctx.
-		BaseContext: func(net.Listener) context.Context { return ctx }}
+// Serve answers on addr until ctx ends. In public mode (p.On) it also limits
+// the size of request headers and closes idle connections.
+func Serve(ctx context.Context, addr string, h http.Handler, p Public) error {
+	srv := newServer(addr, h, p)
+	// Streams never end by themselves, so end them together with ctx.
+	srv.BaseContext = func(net.Listener) context.Context { return ctx }
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	select {
@@ -696,6 +756,16 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 		defer cancel()
 		return srv.Shutdown(stop)
 	}
+}
+
+func newServer(addr string, h http.Handler, p Public) *http.Server {
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	if p.On {
+		// Go allows this plus 4 KiB, and answers 431 beyond that.
+		srv.MaxHeaderBytes = p.MaxHeader
+		srv.IdleTimeout = time.Minute
+	}
+	return srv
 }
 
 // health answers 200 while the recorder follows the change feed, and 503 with

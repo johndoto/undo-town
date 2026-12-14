@@ -51,6 +51,13 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// The recorder reads PUBLIC_MODE for itself (it gets this environment).
+	// Read here too, so the front door limits header sizes as well, and so a
+	// mistyped value stops the container at once instead of every recorder start.
+	public, err := web.PublicFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	dbURL := socketURL(socket)
 	childEnv := append(os.Environ(),
 		"DATABASE_URL="+dbURL,
@@ -103,7 +110,7 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- web.Serve(ctx, addr, gate) }()
+	go func() { served <- web.Serve(ctx, addr, gate, public) }()
 	log.Info("the front door is open", "address", addr)
 	if err := copyBaked(fresh, live); err != nil {
 		cancel()

@@ -1,5 +1,7 @@
 // The page's own copy of the tables, kept up to date by the live stream.
 
+import { whenSomebodyIsThere } from './awake.js';
+
 // keyOf says what identifies a row. Roads have no id, only a place.
 export const keyOf = (table, row) => (table === 'roads' ? `${row.x},${row.y}` : row.id);
 
@@ -92,6 +94,13 @@ export function connect(on) {
     );
     stream.addEventListener('reload', () => next(load));
     stream.addEventListener('stats', (e) => next(() => on.stats(JSON.parse(e.data))));
+    // Public mode: the stream ended after a while (see awake.js). The next one
+    // picks up after the last record we have, so nothing is missed.
+    stream.addEventListener('bye', (e) => {
+      stream.close();
+      on.dozing?.();
+      whenSomebodyIsThere(listen, Number(e.data) || 0);
+    });
     stream.addEventListener('error', () => {
       on.lost();
       // The browser reconnects by itself, unless it has given up.

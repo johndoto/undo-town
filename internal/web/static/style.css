@@ -61,6 +61,7 @@ h1 { line-height: 0; }
 
 .status[data-state="recording"]::before { background: #ee6a5f; animation: blink 2s steps(2, jump-none) infinite; }
 @keyframes blink { to { opacity: .35; } }
+.status[data-state="dozing"]::before { background: #8fb4e6; }
 
 /* The way to the architecture page. */
 .how-link {

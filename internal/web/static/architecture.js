@@ -1,6 +1,7 @@
 // The architecture page: the parts of Undo Town as signs on a patch of grass, joined
 // by roads, with the town's real changes travelling along them. What travels comes
 // from the recorder's live stream (see flow.js). Nothing here is made up or looped.
+import { DOZING, whenSomebodyIsThere } from './awake.js';
 import { icon } from './feed.js';
 import { Flow, Headline, fitDiagram, kindOf, waitingText } from './flow.js';
 import { paint, TILE } from './ground.js';
@@ -274,6 +275,12 @@ function listen() {
   stream.addEventListener('stats', (e) => {
     connected = true;
     stats(JSON.parse(e.data));
+  });
+  stream.addEventListener('bye', (e) => {
+    stream.close();
+    connected = false;
+    setStatus('dozing', DOZING);
+    whenSomebodyIsThere(listen, Number(e.data) || 0);
   });
   stream.addEventListener('error', () => {
     connected = false;

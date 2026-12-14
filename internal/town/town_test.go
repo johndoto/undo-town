@@ -62,3 +62,26 @@ func TestBuildersWaitAfterADisaster(t *testing.T) {
 		t.Fatal("an empty town is never rebuilt")
 	}
 }
+
+// Every disaster says how far it can reach, so the public demo can refuse one that
+// would change too much before it strikes. The reach is only ever read, never
+// written: it must be a plain SELECT.
+func TestEveryDisasterCountsItsReach(t *testing.T) {
+	seen := map[string]bool{}
+	for _, d := range Disasters {
+		if seen[d.ID] {
+			t.Errorf("two disasters are called %q", d.ID)
+		}
+		seen[d.ID] = true
+		if q := strings.TrimSpace(d.Reach); !strings.HasPrefix(q, "SELECT ") || strings.Contains(q, ";") {
+			t.Errorf("%s: its reach should be one SELECT, not %q", d.ID, d.Reach)
+		}
+	}
+}
+
+func TestTooBigSaysSo(t *testing.T) {
+	msg := TooBig{Rows: 5000, Max: 2000}.Error()
+	if !strings.Contains(msg, "5000") || !strings.Contains(msg, "2000") {
+		t.Errorf("%q", msg)
+	}
+}
