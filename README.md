@@ -120,7 +120,14 @@ change goes from Postgres through the change feed into the history files and out
 page. Undo sends a dot the other way, to Postgres, and its record then comes back round like any change. A look
 back with the slider goes from the history files to the page and never touches Postgres. While the townsfolk
 are paused and nobody does anything, the page says it is waiting for changes; nothing is played on a loop.
-Put it beside the town and press a disaster button to see it.
+Put it beside the town and press a disaster button to see it. What you did yourself, in psql, with a button or
+with Undo, keeps the words under the diagram until its dot has arrived, so the townsfolk don't talk over it.
+
+At the normal pace (one townsfolk change a second) every change gets its own dot. With `TOWN_RATE` turned up
+for a load test, more come than can be drawn, and the extra ones are only counted ("... more came too fast to
+draw"). `node tools/flowcheck.mjs` checks all of this on a running town, with one headless browser on each page:
+every townsfolk change makes the whole trip, a `DELETE` in psql travels, Undo on the town page goes out and comes
+back, and Pause makes the diagram quiet and say it is waiting.
 
 ![The architecture page: the web page, the Go recorder in a fenced yard with live stream, history files, change feed, rewind and undo, then Postgres, the townsfolk and "You", on grass with roads between them. A house demolished by hand is travelling through the history files, an undo is on its way to Postgres, and a look back with the slider is going to the page.](docs/architecture.png)
 
@@ -487,6 +494,10 @@ long that Postgres gives up keeping its log (512 MB here).
 - **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
   transactions had its recorder at its 384 MB memory limit, restarted by Docker again and again. Fresh towns and
   the million-change measurement stayed far below that. Undoing 200,000 rows took about 19 seconds.
+- **The tools prefer Chrome to Edge.** On the build machine, headless Edge 159 often stopped drawing a page's
+  animation for good about four seconds after it loaded (even an empty page), which froze the diagram's dots in
+  the checks. Headless Chrome didn't. Set `BROWSER` to choose. Whether a visible Edge window
+  does the same wasn't checked, because the build opens no windows.
 - **One Postgres test failed once and wasn't explained.** `TestRestoreInABusyTown` failed in about 1 of 50 runs
   during the build, and the reason was lost. It couldn't be made to happen again.
 - **Postgres really giving up the log** (`wal_status = 'lost'`, past 512 MB) was never tested. A dropped slot was
@@ -512,6 +523,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
 | `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs flow.gif --mp4 flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
 | `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable (`node tools/fitcheck.mjs`) |
+| `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
 | `docs` | The clip and the pictures in this README |
 
 ## Settings
