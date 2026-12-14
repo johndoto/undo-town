@@ -482,6 +482,8 @@ long that Postgres gives up keeping its log (512 MB here).
 
 - **The "how it works" page has no clip in this README yet,** only a picture. `tools/flowclip.mjs` records one.
   On a phone the whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
+  A short window shrinks it a little too (not below 70%), so the news under it stays in view; `tools/fitcheck.mjs`
+  checks that at common window sizes.
 - **Memory with huge transactions wasn't looked into.** A town that had been through several 200,000-row
   transactions had its recorder at its 384 MB memory limit, restarted by Docker again and again. Fresh towns and
   the million-change measurement stayed far below that. Undoing 200,000 rows took about 19 seconds.
@@ -509,6 +511,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/pictures.mjs` | Takes the pictures in this README on a running town: presses the red button, Undo, Pause and "Demolish one house" for real (`node tools/pictures.mjs docs`) |
 | `tools/clip.mjs` | Records the clip at the top: presses the red button and Undo on a running town (`node tools/clip.mjs docs/undo.gif --mp4 docs/undo.mp4`; needs ffmpeg) |
 | `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs flow.gif --mp4 flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
+| `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable (`node tools/fitcheck.mjs`) |
 | `docs` | The clip and the pictures in this README |
 
 ## Settings
