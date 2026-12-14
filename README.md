@@ -527,12 +527,17 @@ would skip the base. `TestEverythingLivesUnderTheBasePath` asks for every kind o
 public mode, and `TestTheGateUnderABasePath` does the same for the front door. For real, `tools/basecheck.mjs`
 opens the town in a headless browser, presses the red button and Undo, steps the slider back to the red button and
 returns to Live, and follows "How it works" and "Back to the town", while it watches every request the browser
-makes: each must stay under the base and be answered, and the live stream must open on both pages:
+makes: each must stay under the base and be answered, and the live stream must open on both pages. It first waits
+up to 30 s for the town to be live, so the two commands can be pasted together:
 
 ```
 docker run --rm -d --name undo-town-base -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e BASE_PATH=/undo-town/ undo-town-demo
 node tools/basecheck.mjs --url http://127.0.0.1:8099/undo-town/
+docker stop undo-town-base
 ```
+
+In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front of `docker run`; otherwise Git Bash turns `/undo-town/`
+into a Windows folder, and the town stops at once and says so in `docker logs`.
 
 ## Kill it, and measure it
 
@@ -725,6 +730,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`) |
 | `tools/freshcheck.mjs` | Checks the public demo's fresh starts and its dozing townsfolk in a headless browser (see [Fresh every half hour](#fresh-every-half-hour-asleep-when-nobody-watches)) |
 | `tools/basecheck.mjs` | Checks a town under its base path in a headless browser: disaster, Undo, the slider and both pages, with every request under the base (see [Under a base path](#under-a-base-path)) |
+| `tools/live.mjs` | Waits until a town just started answers 200 on `/healthz`; the two checks above start with it (tested by `tools/live_test.mjs`) |
 | `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
 | `docs` | The clips and the pictures in this README |
 
@@ -749,7 +755,7 @@ go test ./...
 The undo bar, the slider, the diagram's dots and the README's clips and pictures have a few tests of their own, which need Node 22 or newer and no browser:
 
 ```
-node --test "internal/web/*_test.mjs" tools/docs_test.mjs tools/demostats_test.mjs
+node --test "internal/web/*_test.mjs" tools/docs_test.mjs tools/demostats_test.mjs tools/live_test.mjs
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and

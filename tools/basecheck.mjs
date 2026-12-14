@@ -7,7 +7,8 @@
 // and with BASE_PATH unset, --url http://127.0.0.1:8099/ checks the same at the root.
 // A town that never starts afresh has no /api/fresh, so its 404 is expected there.
 //
-// It asks for /healthz under the base, opens the town page, presses the red
+// It waits up to 30 s for /healthz under the base to answer 200, so it can run
+// straight after `docker run -d`, then opens the town page, presses the red
 // button and Undo, steps the slider back to the red button and returns to Live,
 // follows "How it works" to the architecture page and "Back to the town" home
 // again. All the while it watches every request the browser makes: each must
@@ -18,6 +19,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { open, sleep } from './browser.mjs';
+import { untilLive } from './live.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
@@ -34,9 +36,16 @@ const expect = (ok, what) => {
 };
 
 // Before the browser: /healthz under the base, and, if there is a base, the
-// root left alone and the base without its slash sent on to the base.
-const health = await fetch(new URL('healthz', town));
-expect(health.status === 200, `${base}healthz answers ${health.status}`);
+// root left alone and the base without its slash sent on to the base. A town
+// started a moment ago refuses or answers 503 for a while, so wait for it.
+try {
+  const took = await untilLive(new URL('healthz', town));
+  expect(true, `${base}healthz answers 200 (live after ${(took / 1000).toFixed(1)} s)`);
+} catch (err) {
+  expect(false, err.message);
+  console.log(`\n${problems.length} problem(s)`);
+  process.exit(1);
+}
 if (base !== '/') {
   const root = await fetch(new URL('/api/history', town));
   expect(root.status === 404, `/api/history outside the base is ${root.status}, not served`);

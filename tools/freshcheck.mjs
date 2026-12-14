@@ -25,6 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { open, sleep } from './browser.mjs';
+import { untilLive } from './live.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, otherwise) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : otherwise);
@@ -50,11 +51,7 @@ async function until(what, ok, ms) {
   return false;
 }
 
-for (const end = Date.now() + 30_000; ; await sleep(250)) {
-  const res = await fetch(`${base}/healthz`).catch(() => null);
-  if (res?.ok) break;
-  if (Date.now() > end) throw new Error('the town never became live');
-}
+await untilLive(`${base}/healthz`);
 const baked = buildings();
 const first = await fresh();
 console.log(`town ${first.town}, ${baked} buildings, fresh again in ${Math.round(first.in / 1000)} s`);
