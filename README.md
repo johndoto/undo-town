@@ -506,6 +506,8 @@ long that Postgres gives up keeping its log (512 MB here).
   during the build, and the reason was lost. It couldn't be made to happen again.
 - **Postgres really giving up the log** (`wal_status = 'lost'`, past 512 MB) was never tested. A dropped slot was
   (see [Try to break it](#try-to-break-it)), and takes the same path.
+- **The diagram in [How the data flows](#how-the-data-flows) was never drawn to check it.** It uses only ordinary
+  Mermaid flowchart syntax, which GitHub draws, but no Mermaid was at hand while building.
 - **The half-written records in the crash test are made by the test,** because a `SIGKILL` almost never lands inside a write.
 - **Small things:** after a big table restore the undo bar can wrap to three lines, and while you look at the past, an
   "Undone" label in the list describes today, not that moment.
