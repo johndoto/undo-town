@@ -30,8 +30,12 @@ const usage = `undo-town has a few commands:
   simulate   build the town if there isn't one, and keep it lively
   history    print the history files as text (try -v)
   health     check that the page answers, for Docker
+  demo       the one-container demo: Postgres, recorder and townsfolk under
+             a small supervisor, behind a front door with /healthz
+  bake       found the town and its history while the demo image is built
 
-Settings come from the environment: DATABASE_URL, HISTORY_DIR, ADDR, TOWN_RATE.
+Settings come from the environment: DATABASE_URL, HISTORY_DIR, ADDR, TOWN_RATE,
+and for the demo PORT and DEMO_HOME.
 `
 
 func main() {
@@ -52,6 +56,10 @@ func main() {
 		err = printHistory(os.Args[2:])
 	case "health":
 		err = health()
+	case "demo":
+		err = runDemo(ctx, log)
+	case "bake":
+		err = bake(ctx, log)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -188,7 +196,12 @@ func printRow(what string, t *history.Table, row history.Row) {
 
 func health() error {
 	c := http.Client{Timeout: 2 * time.Second}
-	res, err := c.Get("http://127.0.0.1:8090/api/history?limit=1")
+	// In the demo image the front door on PORT answers, with /healthz.
+	u := "http://127.0.0.1:8090/api/history?limit=1"
+	if p := os.Getenv("PORT"); p != "" {
+		u = "http://127.0.0.1:" + p + "/healthz"
+	}
+	res, err := c.Get(u)
 	if err != nil {
 		return err
 	}

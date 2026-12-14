@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,9 @@ type Server struct {
 	url   string // the live database, for undo and for disasters
 	undo  *undo.Undoer
 	folk  *townsfolk // the pause button
+	// status is how the recorder is doing, for /healthz. A field, so tests can
+	// pretend.
+	status func() recorder.Status
 
 	signals  *signals     // requests on their way, for the architecture page
 	watching atomic.Int64 // live streams open right now
@@ -46,7 +50,7 @@ type Server struct {
 }
 
 func New(store *history.Store, rec *recorder.Recorder, databaseURL string, log *slog.Logger) *Server {
-	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals()}
+	return &Server{store: store, rec: rec, log: log, url: databaseURL, undo: undo.New(databaseURL, store), folk: newTownsfolk(databaseURL), signals: newSignals(), status: rec.Status}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -79,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", s.metrics)
+	// For a supervisor or Docker: 200 only while the change feed is being followed.
+	mux.HandleFunc("GET /healthz", s.health)
 	// There are no logins, so any page on the web could try to send a visitor's
 	// browser here. Requests that change something must come from our own page.
 	mux.Handle("/", localOnly(http.NewCrossOriginProtection().Handler(page)))
@@ -686,4 +692,16 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 		defer cancel()
 		return srv.Shutdown(stop)
 	}
+}
+
+// health answers 200 while the recorder follows the change feed, and 503 with
+// the reason while it is starting or waiting for the database.
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	st := s.status()
+	if st.State != "recording" {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	fmt.Fprintln(w, strings.TrimSuffix(st.State+": "+st.Detail, ": "))
 }
