@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -58,6 +56,10 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	resets, err := demo.ResetsFromEnv(os.Getenv, public.On)
+	if err != nil {
+		return err
+	}
 	dbURL := socketURL(socket)
 	childEnv := append(os.Environ(),
 		"DATABASE_URL="+dbURL,
@@ -68,7 +70,7 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	gate.SetReady(false, "copying the baked town")
 	addr := ":" + env("PORT", "8080")
 
-	var wasOK bool
+	var wasOK, wasLive bool
 	sup := &demo.Supervisor{
 		Log:   log,
 		Grace: 4 * time.Second, // Docker gives 10s in all
@@ -76,9 +78,13 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 			gate.SetReady(ok, why)
 			if ok != wasOK {
 				wasOK = ok
-				if ok {
+				switch {
+				case ok && !wasLive:
+					wasLive = true
 					log.Info("the town is live", "after", time.Since(began).Round(time.Millisecond))
-				} else {
+				case ok:
+					log.Info("the town is live")
+				default:
 					log.Warn("the town isn't live", "reason", why)
 				}
 			}
@@ -112,48 +118,48 @@ func runDemo(ctx context.Context, log *slog.Logger) error {
 	served := make(chan error, 1)
 	go func() { served <- web.Serve(ctx, addr, gate, public) }()
 	log.Info("the front door is open", "address", addr)
-	if err := copyBaked(fresh, live); err != nil {
+	if resets.On() {
+		log.Info("the town starts afresh now and then", "every", resets.Every, "history limit (bytes)", resets.MaxHistory)
+	}
+	// The town baked into the image is copied to where it runs, unless there is
+	// a live town already (a container started again keeps its own, if it
+	// isn't due for a fresh start). When a reset is due, everything is
+	// stopped, the live town thrown away and copied again, and started again.
+	first := true
+	keeper := &demo.Town{
+		Fresh: fresh, Live: live, Resets: resets, Gate: gate, Log: log,
+		Run: sup.Run,
+		Prepare: func() error {
+			if first {
+				first = false
+				log.Info("the baked town is in place", "after", time.Since(began).Round(time.Millisecond))
+			}
+			// A container stopped uncleanly (docker kill, out of memory) leaves
+			// Postgres's lock files behind. Started again, a process of ours may
+			// get the very pid written in them, and Postgres would then refuse to
+			// start for good, taking it for another postmaster. Nothing of the
+			// town runs now (process 1 just started, or everything was stopped
+			// for a fresh start), so they can only be stale. (Not done when the
+			// supervisor restarts Postgres inside a running town: old backends
+			// may still be alive then, and the lock files keep a second
+			// postmaster off them.)
+			return demo.ClearPostgresLocks(filepath.Join(live, "pg"), socket)
+		},
+	}
+	kept := make(chan error, 1)
+	go func() { kept <- keeper.Keep(ctx) }()
+	select {
+	case err = <-served:
+		cancel()
+		if kerr := <-kept; err == nil {
+			err = kerr
+		}
+	case err = <-kept:
+		// The town couldn't be put in place, or the supervisor gave up.
 		cancel()
 		<-served
-		return err
-	}
-	log.Info("the baked town is in place", "after", time.Since(began).Round(time.Millisecond))
-	// A container stopped uncleanly (docker kill, out of memory) leaves
-	// Postgres's lock files behind. Started again, a process of ours may get the
-	// very pid written in them, and Postgres would then refuse to start for
-	// good, taking it for another postmaster. This is process 1 just started and
-	// nothing else runs yet, so they can only be stale. (Not done when the
-	// supervisor restarts Postgres inside a running container: old backends may
-	// still be alive then, and the lock files keep a second postmaster off them.)
-	if err := demo.ClearPostgresLocks(filepath.Join(live, "pg"), socket); err != nil {
-		cancel()
-		<-served
-		return err
-	}
-	supervised := make(chan error, 1)
-	go func() { supervised <- sup.Run(ctx) }()
-	err = <-served
-	cancel()
-	if serr := <-supervised; err == nil {
-		err = serr
 	}
 	return err
-}
-
-// copyBaked copies the town baked into the image to where it runs, unless
-// there is a live town already (a container started again keeps its own).
-func copyBaked(fresh, live string) error {
-	if _, err := os.Stat(live); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	// cp keeps owners and modes, and Postgres insists on its own. Copied under
-	// another name first, so a half copy is never taken for a town.
-	tmp := live + ".copying"
-	os.RemoveAll(tmp)
-	if out, err := exec.Command("cp", "-a", fresh, tmp).CombinedOutput(); err != nil {
-		return fmt.Errorf("copying the baked town: %v: %s", err, out)
-	}
-	return os.Rename(tmp, live)
 }
 
 func httpReady(u string) func(ctx context.Context, pid int) error {

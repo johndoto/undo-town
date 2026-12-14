@@ -7,12 +7,14 @@
 package demo
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"sync"
+	"time"
 )
 
 // Gate is the front door. Until the supervisor says the town is live it answers
@@ -24,6 +26,11 @@ type Gate struct {
 	mu    sync.Mutex
 	ready bool
 	why   string
+	// The town's age, for GET /api/fresh. Unset (resets zero) if it never
+	// starts afresh.
+	born   time.Time
+	resets Resets
+	now    func() time.Time
 }
 
 // NewGate makes a gate in front of the recorder's page at backend.
@@ -54,6 +61,44 @@ func (g *Gate) SetReady(ok bool, why string) {
 	g.ready, g.why = ok, why
 }
 
+// setTown tells the gate when the live town was fresh and when it will be
+// again. From then on it answers GET /api/fresh.
+func (g *Gate) setTown(born time.Time, r Resets, now func() time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.born, g.resets, g.now = born, r, now
+}
+
+// jsonFresh is the answer to GET /api/fresh.
+type jsonFresh struct {
+	Ready bool  `json:"ready"` // the town is live
+	Town  int64 `json:"town"`  // when this town was fresh, in milliseconds. A new one has a new number.
+	In    int64 `json:"in"`    // milliseconds until it starts afresh because of its age, or -1 for never
+	Every int64 `json:"every"` // how often it does, in milliseconds (0: never)
+	// MaxHistory is the size of history (bytes) that makes it start afresh sooner. 0: no limit.
+	MaxHistory int64 `json:"maxHistory"`
+}
+
+// fresh answers GET /api/fresh. The page asks to show when the town starts
+// afresh, and to notice that it has: then the town has a new number.
+func (g *Gate) fresh(w http.ResponseWriter) bool {
+	g.mu.Lock()
+	r, born, now, ready := g.resets, g.born, g.now, g.ready
+	g.mu.Unlock()
+	if !r.On() {
+		return false // the recorder answers 404
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	in := int64(-1)
+	if d := r.next(born, now()); d >= 0 {
+		in = d.Milliseconds()
+	}
+	json.NewEncoder(w).Encode(jsonFresh{Ready: ready, Town: born.UnixMilli(), In: in,
+		Every: r.Every.Milliseconds(), MaxHistory: r.MaxHistory})
+	return true
+}
+
 func (g *Gate) state() (bool, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -71,6 +116,11 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		io.WriteString(w, "ok: the town is live\n")
+		return
+	}
+	// Answered here, not by the recorder: the gate knows the town's age, and
+	// answers even while the town is starting afresh.
+	if r.URL.Path == "/api/fresh" && r.Method == http.MethodGet && g.fresh(w) {
 		return
 	}
 	if !ready {
