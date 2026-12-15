@@ -124,9 +124,6 @@ func (f *townsfolk) switched(ctx context.Context, do func(context.Context, town.
 	if err := do(ctx, pool); err != nil {
 		return err
 	}
-	f.mu.Lock()
-	f.tried, f.read = time.Time{}, time.Time{}
-	f.mu.Unlock()
-	f.stretches(ctx, 0, true)
+	f.reread(ctx)
 	return nil
 }

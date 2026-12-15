@@ -67,12 +67,13 @@ func (f *townsfolk) stretches(ctx context.Context, maxAge time.Duration, wait bo
 	return append([]town.Stretch(nil), f.known...), !f.read.IsZero()
 }
 
-func (f *townsfolk) refresh(ctx context.Context) {
+// refresh reads the pauses again. It says whether it could.
+func (f *townsfolk) refresh(ctx context.Context) bool {
 	select {
 	case f.reading <- struct{}{}:
 		defer func() { <-f.reading }()
 	case <-ctx.Done():
-		return
+		return false
 	}
 	f.mu.Lock()
 	f.tried = time.Now()
@@ -81,15 +82,28 @@ func (f *townsfolk) refresh(ctx context.Context) {
 	defer cancel()
 	pool, err := f.pool()
 	if err != nil {
-		return
+		return false
 	}
 	list, err := town.Pauses(ctx, pool, pausesKept)
 	if err != nil {
-		return
+		return false
 	}
 	f.mu.Lock()
 	f.known, f.read = list, time.Now()
 	f.mu.Unlock()
+	return true
+}
+
+// reread reads the switch again straight after it was flipped. What was known
+// before stays known meanwhile: forgetting it first would leave any page that
+// asks during that moment with no answer at all (a 502).
+func (f *townsfolk) reread(ctx context.Context) (jsonTownsfolk, bool) {
+	if !f.refresh(ctx) {
+		return jsonTownsfolk{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return describeTownsfolk(f.known), true
 }
 
 // flip pauses or resumes, and reads the switch again straight after.
@@ -107,11 +121,8 @@ func (f *townsfolk) flip(ctx context.Context, pause bool) (jsonTownsfolk, error)
 	if err != nil {
 		return jsonTownsfolk{}, err
 	}
-	f.mu.Lock()
-	f.tried, f.read = time.Time{}, time.Time{}
-	f.mu.Unlock()
-	if list, ok := f.stretches(ctx, 0, true); ok {
-		return describeTownsfolk(list), nil
+	if now, ok := f.reread(ctx); ok {
+		return now, nil
 	}
 	if pause {
 		return jsonTownsfolk{Paused: true, Since: began.UnixMilli()}, nil
