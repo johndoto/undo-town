@@ -13,7 +13,7 @@
   <header>
     <h1><canvas id="logo" role="img" aria-label="Undo Town"></canvas></h1>
     <p class="tagline">A little town in a real Postgres database. Every change goes on record.</p>
-    <a class="how-link" href="/architecture" title="See how a change travels from Postgres to this page, and an undo back, live">How it works</a>
+    <a class="how-link" href="architecture" title="See how a change travels from Postgres to this page, and an undo back, live">How it works</a>
     <button type="button" id="hush" class="hush" aria-pressed="false" hidden>Pause the townsfolk</button>
     <p id="status" class="status" role="status" data-state="starting">Starting</p>
   </header>
@@ -66,6 +66,7 @@
           </div>
         </dl>
         <p class="try">Or do it by hand, in <code>docker compose exec db psql -U town town</code></p>
+        <p id="fresh" class="reset-note" hidden></p>
       </div>
     </section>
 

@@ -22,6 +22,19 @@ type Undoer struct {
 	url   string
 	store *history.Store
 	mu    sync.Mutex // one undo at a time, so that a double click finds the work done
+
+	// MaxRows, if set, is the most rows one undo or restore may change. Asked
+	// for more, it changes nothing and says so. The public demo sets it, so that
+	// one click can't keep a small machine busy for long.
+	MaxRows int
+}
+
+// tooMany refuses work over MaxRows.
+func (u *Undoer) tooMany(rows int) error {
+	if u.MaxRows <= 0 || rows <= u.MaxRows {
+		return nil
+	}
+	return Problem(fmt.Sprintf("That would change %d rows, and here one undo or restore may change at most %d. Nothing was changed.", rows, u.MaxRows))
 }
 
 func New(url string, store *history.Store) *Undoer { return &Undoer{url: url, store: store} }
@@ -84,6 +97,13 @@ func (u *Undoer) undo(ctx context.Context, seq uint64, table string, key []strin
 		rec = expand(rec, before)
 	}
 	steps := net(rec, u.store.Tables(seq))
+	if table == "" {
+		// Known before going near the database. (One row of a big change may
+		// be few enough, which shows once its family is known.)
+		if err := u.tooMany(len(steps)); err != nil {
+			return nil, err
+		}
+	}
 	var row history.Row
 	if table != "" {
 		t := u.store.Tables(seq)[table]
@@ -92,6 +112,13 @@ func (u *Undoer) undo(ctx context.Context, seq uint64, table string, key []strin
 		}
 		if row = t.ByKey(key); row == nil {
 			return nil, noSuchRow
+		}
+		// A key the change never touched is turned away here, before the
+		// database is asked anything. (Its family starts from these steps.)
+		if !slices.ContainsFunc(steps, func(s step) bool {
+			return s.table == table && (s.before != nil && t.KeyOf(s.before) == t.KeyOf(row) || s.after != nil && t.KeyOf(s.after) == t.KeyOf(row))
+		}) {
+			return nil, untouched
 		}
 	}
 
@@ -165,6 +192,9 @@ func (u *Undoer) attempt(ctx context.Context, conn *pgx.Conn, seq uint64, do wor
 	todo, err := do(conn, j)
 	if err != nil {
 		return nil, err
+	}
+	if err := u.tooMany(len(todo)); err != nil {
+		return nil, err // rolled back: nothing was changed
 	}
 	if err := j.apply(ctx, todo); err != nil {
 		return nil, err

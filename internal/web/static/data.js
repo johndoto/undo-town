@@ -1,5 +1,7 @@
 // The page's own copy of the tables, kept up to date by the live stream.
 
+import { away, dozeOff, whenSomebodyIsThere } from './awake.js';
+
 // keyOf says what identifies a row. Roads have no id, only a place.
 export const keyOf = (table, row) => (table === 'roads' ? `${row.x},${row.y}` : row.id);
 
@@ -66,7 +68,7 @@ export function connect(on) {
   async function load() {
     for (;;) {
       try {
-        const res = await fetch('/api/state');
+        const res = await fetch('api/state');
         if (!res.ok) throw new Error(res.statusText);
         const state = await res.json();
         seq = state.seq;
@@ -81,7 +83,7 @@ export function connect(on) {
   }
 
   function listen() {
-    const stream = new EventSource(`/api/events?after=${seq}`);
+    const stream = new EventSource(`api/events?after=${seq}`);
     stream.addEventListener('record', (e) =>
       next(() => {
         const record = JSON.parse(e.data);
@@ -92,8 +94,22 @@ export function connect(on) {
     );
     stream.addEventListener('reload', () => next(load));
     stream.addEventListener('stats', (e) => next(() => on.stats(JSON.parse(e.data))));
+    // Public mode: the stream ended after a while (see awake.js). The next one
+    // picks up after the last record we have, so nothing is missed.
+    stream.addEventListener('bye', (e) => {
+      stream.close();
+      on.dozing?.();
+      dozeOff(listen, Number(e.data) || 0);
+    });
     stream.addEventListener('error', () => {
       on.lost();
+      // Nobody is there (a hidden tab, say, while the town starts afresh): try
+      // again once somebody is, rather than every few seconds for nobody.
+      if (away()) {
+        stream.close();
+        whenSomebodyIsThere(listen, 0);
+        return;
+      }
       // The browser reconnects by itself, unless it has given up.
       if (stream.readyState === EventSource.CLOSED) setTimeout(listen, 2000);
     });

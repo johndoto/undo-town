@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-let page;
+let page = new EventTarget();
 globalThis.addEventListener = (...args) => page.addEventListener(...args);
 class Fake extends EventTarget {
   dataset = {};
@@ -49,7 +49,7 @@ test('a change by hand is offered, and one click takes it back', async () => {
   shows('Deleted 38 buildings', '', true);
   oops.button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(asked, ['/api/undo/7']);
+  assert.deepEqual(asked, ['api/undo/7']);
   shows('Put back 38 buildings', '', false);
 });
 
@@ -61,7 +61,7 @@ test('a disaster that finds nothing to ruin leaves the offer alone', async () =>
   shows('Deleted 38 buildings', NOTHING, true);
   ctrlZ();
   await settle();
-  assert.deepEqual(asked, ['/api/undo/7']);
+  assert.deepEqual(asked, ['api/undo/7']);
 });
 
 test('an update without a difference leaves the offer alone', async () => {
@@ -70,7 +70,7 @@ test('an update without a difference leaves the offer alone', async () => {
   shows('Deleted 38 buildings', 'Saved 38 buildings again, with no difference.', true);
   ctrlZ();
   await settle();
-  assert.deepEqual(asked, ['/api/undo/7']);
+  assert.deepEqual(asked, ['api/undo/7']);
 });
 
 test('without an offer, what did nothing is said but not offered', () => {
@@ -112,7 +112,7 @@ test('an undo that failed can be tried again, also after a notice', async () => 
   shows('Cut down an oak tree', NOTHING, true);
   ctrlZ();
   await settle();
-  assert.deepEqual(asked, ['/api/undo/3', '/api/undo/3']);
+  assert.deepEqual(asked, ['api/undo/3', 'api/undo/3']);
 });
 
 const restored = change(8, 'Put back 3 Fern Road', { restores: { seq: 5, time: 1 }, left: 'Its shop stayed away.' });
@@ -120,19 +120,19 @@ const from = `As it was at ${clockText(1)}. Its shop stayed away.`; // where a r
 
 test('a restore can be undone from the bar', async () => {
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: 'Its shop stayed away.' };
-  const asking = oops.repair('/api/restore/5?table=buildings&key=3');
+  const asking = oops.repair('api/restore/5?table=buildings&key=3');
   oops.hear(restored); // the stream is often quicker than the answer
   shows('Put back 3 Fern Road', from, true);
   await asking;
   shows('Put back 3 Fern Road', from, true);
   oops.button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(asked, ['/api/restore/5?table=buildings&key=3', '/api/undo/8']);
+  assert.deepEqual(asked, ['api/restore/5?table=buildings&key=3', 'api/undo/8']);
 });
 
 test('if the answer comes first, the button follows with the stream', async () => {
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: '' };
-  await oops.repair('/api/restore/5?table=buildings&key=3');
+  await oops.repair('api/restore/5?table=buildings&key=3');
   shows('Put back 3 Fern Road', '', false);
   oops.hear(restored);
   shows('Put back 3 Fern Road', from, true);
@@ -148,50 +148,50 @@ test('taking back one row of a change says nothing about a moment', () => {
 test('a restore takes over from an older offer, and Undo takes back the restore', async () => {
   oops.hear(change(6, 'Renamed 3 buildings'));
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: 'Its shop stayed away.' };
-  const asking = oops.repair('/api/restore/5?table=buildings&key=3');
+  const asking = oops.repair('api/restore/5?table=buildings&key=3');
   oops.hear(restored);
   shows('Put back 3 Fern Road', from, true);
   await asking;
   shows('Put back 3 Fern Road', from, true);
   oops.button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(asked, ['/api/restore/5?table=buildings&key=3', '/api/undo/8']);
+  assert.deepEqual(asked, ['api/restore/5?table=buildings&key=3', 'api/undo/8']);
 });
 
 test('a restore takes over from the disaster also when the answer comes first', async () => {
   oops.hear(deleted);
   answer = { ok: true, changed: true, text: 'Put back 39 buildings', left: '' };
-  await oops.repair('/api/restore/5?table=buildings');
+  await oops.repair('api/restore/5?table=buildings');
   shows('Put back 39 buildings', '', false); // nothing to press until its record comes
   ctrlZ();
-  assert.deepEqual(asked, ['/api/restore/5?table=buildings']);
+  assert.deepEqual(asked, ['api/restore/5?table=buildings']);
   oops.hear(change(8, 'Put back 39 buildings', { restores: { seq: 5, time: 1 } }));
   shows('Put back 39 buildings', `As it was at ${clockText(1)}.`, true);
   ctrlZ();
   await settle();
-  assert.equal(asked.at(-1), '/api/undo/8');
+  assert.equal(asked.at(-1), 'api/undo/8');
 });
 
 test('putting one row of the disaster back is the newest thing to undo', async () => {
   oops.hear(deleted);
   answer = { ok: true, changed: true, text: 'Put back 3 Fern Road', left: '' };
-  await oops.repair('/api/undo/7?table=buildings&key=3');
+  await oops.repair('api/undo/7?table=buildings&key=3');
   oops.hear(change(8, 'Put back 3 Fern Road', { restores: { seq: 7, time: 1, row: true } }));
   shows('Put back 3 Fern Road', '', true);
   ctrlZ();
   await settle();
-  assert.equal(asked.at(-1), '/api/undo/8');
+  assert.equal(asked.at(-1), 'api/undo/8');
 });
 
 test('what cannot be put back is said plainly', async () => {
   answer = { ok: false, text: 'The table "trees" was dropped.' };
-  await oops.repair('/api/restore/5?table=trees');
+  await oops.repair('api/restore/5?table=trees');
   shows("That didn't work.", 'The table "trees" was dropped.', false);
   answer = { ok: true, changed: false, text: 'Nothing could be put back.', left: 'Something newer has taken its place.' };
-  await oops.repair('/api/restore/5?table=buildings&key=3');
+  await oops.repair('api/restore/5?table=buildings&key=3');
   shows('Nothing could be put back.', 'Something newer has taken its place.', false);
   oops.hear(deleted);
-  await oops.repair('/api/restore/5?table=buildings&key=3');
+  await oops.repair('api/restore/5?table=buildings&key=3');
   shows('Deleted 38 buildings', 'Nothing could be put back. Something newer has taken its place.', true);
 });
 

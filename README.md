@@ -17,7 +17,8 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
-[pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) ·
+[one container](#the-town-in-one-container) · [public demo](#run-it-as-a-public-demo) · [kill it, and measure it](#kill-it-and-measure-it) ·
 [try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
 [not done, or not checked](#not-done-or-not-checked)
 
@@ -345,6 +346,267 @@ See what's in the files, without the page or the database:
 docker compose exec recorder undo-town history -last 10 -v
 ```
 
+## The town in one container
+
+`docker compose up` runs Postgres, the recorder and the townsfolk as three containers. For a small machine
+that can only run one container (a quarter of a CPU, 1 GiB of memory, a disk that starts empty), there is a
+second way, `Dockerfile.demo`. It builds one image with all three inside:
+
+```
+docker build -f Dockerfile.demo -t undo-town-demo .
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 undo-town-demo
+```
+
+Open <http://127.0.0.1:8080>. It is the same town with the same page, disasters and Undo. Typing SQL by hand
+works too, with `docker exec -it <container> psql` (the container's name or id is in `docker ps`), and the
+page says so.
+
+**What is inside.** Process 1 is `undo-town demo`, a small supervisor written for this project
+([`internal/demo`](internal/demo)). It starts Postgres 18, waits until Postgres says it is ready, then starts
+the recorder and, once the recorder is following the change feed, the townsfolk. It starts again any of them that
+ends, stops them in reverse order on `docker stop` (so Postgres can finish with a clean checkpoint), and, as
+process 1 has to, collects ended processes so none stay behind as zombies. Everything runs as the user
+`town` (uid 10001), not root. "Ready" is read from Postgres's `postmaster.pid`, as `pg_ctl -w` does, and
+only from a file whose first line is the pid of the Postgres just started: a container stopped with `docker kill`
+leaves an old file saying "ready", and on the next `docker start` another program can get the pid written in
+it, which Postgres takes for a second postmaster and refuses to start. So process 1 also deletes Postgres's
+leftover lock files once, before it starts anything. Postgres has no network port at all: it listens only on a Unix socket inside the
+container (`demo/postgresql.conf`), and logging in over TCP is refused even if a port is ever switched on.
+
+**Ready in about a second, on the machine it was measured on.** The town is baked into the image while it is built (`demo/bake.sh`): `initdb`,
+the tables and their first inhabitants, the replication slot and the recorder's first snapshot. A new
+container copies that baked town (about 47 MB) and carries on from it, so it doesn't wait for any of those steps.
+
+**`GET /healthz`** is answered by the supervisor's own front door on port 8080 from its first moment. It says
+`503` with the reason until Postgres is ready, the recorder is recording and the townsfolk are running, then
+`200`. Meanwhile every other page gets a small "Undo Town is waking up" page that tries again by itself. After
+that the front door hands every request to the recorder, which listens on 127.0.0.1:8091 inside the container.
+It keeps checking every second, and answers 503 again while one of the three is down. The recorder has a `/healthz` of
+its own too (200 while it follows the change feed), also under Compose.
+
+**Measured** by `node tools/demostats.mjs` on Docker on a Windows desktop PC, with the image started with only
+`--memory 1g --cpus 0.25` and `-p`. Full report: [`bench/results/demo.md`](bench/results/demo.md).
+
+| | |
+| --- | --- |
+| Startup: `docker start` of a new container until `/healthz` says 200 | 0.73 s (median of 3 cold starts; slowest 0.95 s). The first 503 came after 0.17 s |
+| Idle memory: townsfolk at their usual pace, nobody watching | 61 MiB (median), 67 MiB at most |
+| Busy memory: 5 open pages, a disaster and its Undo back to back, 2 visitors dragging the slider | 72 MiB (median), 79 MiB at most, using the whole quarter CPU |
+
+Memory is counted the way `docker stats` counts it. The cgroup's own peak since the start, file cache included, was 150 MiB.
+The busy minute got through 112 disasters, 112 undos and 6,357 rewinds without a failed request. The script
+builds the image, starts its own container (`undo-town-demostats`, port 8080), really presses the disasters in
+it, and removes it at the end. `--runs`, `--idle` and `--busy` change how long it takes. The same image started
+as a website would run it is measured in [Run it as a public demo](#run-it-as-a-public-demo).
+
+## Run it as a public demo
+
+This part is for whoever puts the town on a website, behind a Cloudflare Worker (or another proxy) in a small
+container: a quarter of a CPU, 1 GiB of memory, and a disk that starts empty every time the container wakes up.
+It is the one-container image from above with **public mode** switched on. Public mode lets strangers in, and
+takes away whatever a stranger could misuse.
+
+![The public demo just after its red button: every house gone and the bar "Deleted 40 buildings and 12 shops, 66 people lost their homes" with Undo. Under the disasters, instead of the psql hint, the page says "The town starts afresh in 29 minutes, so do your worst."](docs/public.png)
+
+*The same page in public mode: no psql hint, and a line saying when the town starts afresh.*
+
+**Start it**
+
+```
+docker build -f Dockerfile.demo -t undo-town-demo .
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1 -e BASE_PATH=/undo-town/ undo-town-demo
+```
+
+Leave out `BASE_PATH` if the town has a host name of its own and lives at `/`. In Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` in front of `docker run` (see [Under a base path](#under-a-base-path)).
+
+**What the Worker needs to know**
+
+- **Port:** the container answers HTTP on **8080** (set `PORT` to change it). There is no TLS inside; the
+  Worker does that. Postgres has no port at all.
+- **Health:** `GET /healthz` says `503 not yet: <reason>` until Postgres, the recorder and the townsfolk are all
+  running and the recorder is recording, then `200 ok: the town is live`. It answers at the root and under `BASE_PATH`, from the
+  container's first moment. It also says 503 for the second or so while the town starts afresh (below). Every
+  other page meanwhile gets a small "waking up" page that tries again by itself, so a visitor who arrives during
+  a cold start lands in the town without doing anything.
+- **Cold start:** a container whose disk is empty copies the town baked into the image and is live in about a
+  second (measured below). There is nothing to keep between sleeps: each wake-up is a fresh town.
+- **Pass requests on as they came:** path (base and all), query, method, body and headers. Two headers matter:
+  `CF-Connecting-IP`, which Cloudflare sets, is how the town tells visitors apart for its rate limits (only
+  with `BEHIND_PROXY=1`); and the browser's `Sec-Fetch-Site` (or `Origin` with the visitor's `Host`), which is how
+  it refuses POSTs from other sites. If the Worker changes `Host` and also drops `Sec-Fetch-Site`, every disaster
+  and Undo gets 403.
+- **Live streams** are server-sent events (`GET api/events`, from both pages), each open for up to
+  `STREAM_IDLE`. The Worker should pass them through as they come, not buffer them. At most 50 are open at once.
+- **Sleeping:** with no page open for `IDLE_PAUSE` the townsfolk doze off and the container does next to nothing
+  (2% of one CPU, measured below). A page left open but unused closes its stream after `STREAM_IDLE` and then
+  asks for nothing, so it doesn't keep the container awake. `GET /healthz` doesn't wake the townsfolk.
+
+**Environment variables.** All of them are optional.
+
+| Variable | What it does |
+| --- | --- |
+| `PUBLIC_MODE` | `1` or `true` switches public mode on. Unset, or `0`, the town behaves as it does locally. Anything else stops the container at once with a sentence saying so |
+| `BEHIND_PROXY` | `1` when Cloudflare (or another proxy you trust) is in front and sets `CF-Connecting-IP`. Only then is that header believed, because anybody can send it. Without it the town goes by the address its front door sees, which behind a proxy may be the same for everybody, so one visitor's rate limit would apply to all |
+| `BASE_PATH` | The path the town lives under, such as `/undo-town/`. Unset: `/`. See [Under a base path](#under-a-base-path) |
+| `PORT` | The port the container answers on. `8080` unless set; publish the same port with `-p` |
+| `STREAM_IDLE` | How long a live stream lasts before it is closed, such as `10m` (the default) or `30s` |
+| `RESET_EVERY` | How long a town lives before it starts afresh: `30m` in public mode unless set, at least `10s`, or `0` for never. Unset without public mode: never |
+| `RESET_HISTORY_MB` | Start afresh sooner once the history passes this many MB (a million bytes): `64` in public mode unless set, or `0` for no limit |
+| `IDLE_PAUSE` | How long the townsfolk go on with no page open before they doze off: `1m` unless set, or `0` for never. Public mode only |
+| `TOWN_RATE` | Transactions a second in town, `1` unless set. Higher makes a busier town and a faster-growing history |
+| `PSQL_HINT` | The psql command the page suggests. Not shown in public mode |
+
+The image also sets `PGHOST`, `PGUSER` and `PGDATABASE` for its own Postgres; leave those alone.
+
+**Measured** by `node tools/demostats.mjs --public` on Docker on a Windows desktop PC, with the image started with
+`--memory 1g --cpus 0.25 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1` and `-p`. Full report:
+[`bench/results/demo-public.md`](bench/results/demo-public.md).
+
+| | |
+| --- | --- |
+| Startup: `docker start` of a new container until `/healthz` says 200 | 0.91 s (median of 3 cold starts; slowest 0.98 s). The first 503 came after 0.23 s |
+| Idle memory: no page open, so the townsfolk are asleep (they dozed off 62 s after the start) | 58 MiB (median), 65 MiB at most, 1.9% of one CPU |
+| Busy memory: 5 open pages, a disaster and its Undo back to back from 96 different visitor addresses, 2 visitors dragging the slider | 73 MiB (median), 78 MiB at most, using the whole quarter CPU |
+
+The cgroup's own peak, file cache included, was 123 MiB, so 1 GiB leaves plenty of room. The busy minute got through
+96 disasters, 96 undos and 5,384 rewinds without a failed request, and stayed under the rate limits (no 429).
+With `--public` the script waits until the townsfolk have dozed off before it measures idle, and sends each
+disaster and its Undo with a `CF-Connecting-IP` of its own from the range kept for documentation.
+
+### What public mode blocks, and why
+
+Locally, the page answers only to 127.0.0.1 and `localhost`, and has no limits. Public mode changes that, in
+[`internal/web/public.go`](internal/web/public.go):
+
+- **Any host name is accepted**, because a website sits in front under its own name. Requests that change
+  something must still come from the town's own page: a POST from another site is refused with 403, by Go's
+  `CrossOriginProtection`, exactly as locally.
+- **`/metrics` is a 404.** It is for the person running the town, not for visitors.
+- **No disaster may change more than 2,000 rows.** Each disaster counts what it would reach (shops go down with their
+  buildings, people lose their homes) in the same transaction, just before it strikes, and is refused if that is
+  over the cap. A fresh town has about 200 rows in all, so every disaster on the page fits; the cap is there in case
+  the town ever grows. Unknown disasters are a 404 before the database is asked anything.
+- **No undo or restore may change more than 2,000 rows** either. Over that, nothing is changed and the page says so.
+- **Every POST is rate-limited**: 8 at once and then one every 2 seconds per visitor, and 30 at once and then 4 a
+  second for everybody together. Over that the answer is `429` with `Retry-After` and a friendly sentence the page
+  shows in its bar. GETs, such as dragging the slider, aren't limited. A visitor is their address (IPv6: their /64):
+  from `CF-Connecting-IP` with `BEHIND_PROXY`, otherwise the address the container's front door saw. This is so
+  that one visitor, or one script, can't keep a quarter of a CPU busy for everybody else, or fill the history
+  before its next fresh start.
+- **Requests are small**: 414 for an address over 2 KiB, 413 for a body over 1 KiB (the page never sends one),
+  431 for headers over about 12 KiB. Nothing the page asks for comes near that, and bigger requests would only cost
+  memory.
+- **At most 50 live streams are open at once**, because each one holds memory and a connection for as long as it
+  is open; one more gets `503` and its page tries again by itself a little later.
+  **A stream ends after `STREAM_IDLE`.** If somebody has used the page lately, it opens a new one at once and
+  misses nothing; otherwise it says "Dozing" (in the header, and on the architecture page under the diagram too)
+  until somebody moves the mouse or comes back to the tab. `node tools/dozecheck.mjs` checks this in a headless
+  browser on a town started with `PUBLIC_MODE=1 STREAM_IDLE=15s`.
+- **psql isn't offered**: the town page hides its hint and the architecture page doesn't mention it, because
+  nobody outside can reach Postgres.
+- **No endpoint runs SQL from the caller**, in either mode: disasters are presets picked by id, and undo and
+  restore take only a record number, a table name that must be in the history, and key values that go to Postgres
+  as parameters. `TestPostsTakeNoSQL` lists every POST, so a new one fails it until somebody has looked at it.
+
+The tests in [`internal/web/public_test.go`](internal/web/public_test.go) prove each of these rules, and that none of
+them applies with `PUBLIC_MODE` unset. `TestDisastersStayWithinTheirReach` (a Postgres test) checks that each
+disaster's count is at least what it really changes, and that one over the cap changes nothing.
+
+Two more things only happen in public mode, so that a town strangers play with stays small and asleep when
+nobody is looking: it starts afresh every half hour, and its townsfolk doze off when no page is open. Both are
+below.
+
+### Fresh every half hour, asleep when nobody watches
+
+**The town starts afresh.** Whatever strangers do to it, a public town is never older than half an hour: after
+`RESET_EVERY` of running, the supervisor stops the townsfolk, the recorder and Postgres in order, throws the running
+town away and copies the baked one again, then starts them again, the same way a new container starts. It
+does so sooner if the history folder grows past `RESET_HISTORY_MB`, so the small container's disk never fills
+up; its size is looked at every 5 seconds. The town's age is kept in the running town's folder, so a container
+that is stopped and started again keeps its town only if it isn't due yet. ([`internal/demo/resets.go`](internal/demo/resets.go))
+
+**The page says when.** The front door answers `GET /api/fresh` with which town this is and how long until the
+next fresh start (`{"ready":true,"town":…,"in":<ms>,"every":<ms>,"maxHistory":<bytes>}`). Under the disasters the
+page says "The town starts afresh in 12 minutes, so do your worst.", counting seconds in the last minute. When the
+time comes, it says it is making a fresh town, waits for it, and loads it by itself: the visitor doesn't need to
+reload. A fresh start that came early, because of the size limit, is noticed the same way, from the lost live stream.
+Without resets (`docker compose up`, or the image without public mode) the page says nothing about them.
+
+**The townsfolk doze off when nobody watches.** Once no page has had a live stream open for `IDLE_PAUSE`, the
+recorder flips the same switch as the Pause button, marked as a pause nobody chose (`asleep` in
+`townsfolk.pauses`). The container then does next to nothing, and the history doesn't fill with a town living its
+life for nobody. The moment somebody opens a page they wake, before the page hears anything, so it never shows
+them asleep. A pause that somebody chose with the button is left alone: only Resume ends that. A page that is
+itself dozing (see `STREAM_IDLE`) has no stream open, so it counts as nobody. On the timeline, dozes are folded
+away like other quiet time; hovering one says "Townsfolk asleep, as nobody was watching". ([`internal/web/idle.go`](internal/web/idle.go))
+
+**A forgotten tab asks for nothing.** While a page is dozing, or its tab is hidden, it makes no requests by
+itself: no timeline every few seconds, no asking when the next fresh start is, and no loading the fresh town when
+the time is up. Loading it would open a live stream and wake the townsfolk for nobody, and any request keeps the
+container from sleeping. Instead the page keeps counting down, says "Time for a fresh town. Move the mouse to see
+it." once the time is up, and asks once somebody moves the mouse or comes back to the tab. A page somebody is using
+follows a fresh start by itself as before. ([`static/awake.js`](internal/web/static/awake.js))
+
+**Tests.** `TestTheTownStartsFreshAfterItsTime`, `TestTheTownStartsFreshSoonerWhenTheHistoryIsTooBig` and
+`TestAKeptTownKeepsItsAge` run the reset loop on real folders with a pretend clock. `TestTheTownsfolkDozeWhenNobodyWatchesAndWakeForAVisitor`
+opens and closes real live streams against pretend townsfolk, `TestDozing` (a Postgres test) checks the switch
+itself, `internal/web/fresh_test.mjs` the page's countdown, how it follows the town and that a dozing or hidden
+page asks nothing until somebody is there, and `internal/web/awake_test.mjs` when a page counts as nobody. To see it
+all for real, start the image with short times and run `tools/freshcheck.mjs`, which checks with no page open,
+opens one in a headless browser, presses the red button and keeps using the page until the fresh town is there.
+Then it leaves three tabs alone (the town, the town in a hidden tab, and the architecture page) through the next
+fresh start: they must ask for nothing, the fresh town's townsfolk must doze off on time, and a mouse move or showing
+the tab must bring each page into the fresh town. It takes a little over two `RESET_EVERY` periods:
+
+```
+docker run --rm -d --name undo-town-fresh -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e RESET_EVERY=150s -e IDLE_PAUSE=15s -e STREAM_IDLE=15s undo-town-demo
+node tools/freshcheck.mjs --container undo-town-fresh --url http://127.0.0.1:8099 --idle 15 --stream-idle 15
+```
+
+### Under a base path
+
+The town can live under a path of a bigger website, such as `https://example.org/undo-town/`, as well as at `/`.
+Set `BASE_PATH` on the one-container image:
+
+```
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BASE_PATH=/undo-town/ undo-town-demo
+```
+
+Then everything is under `/undo-town/`: the town page, the architecture page (`/undo-town/architecture`), their
+scripts, styles and pictures, every API call (`/undo-town/api/...`), the live streams (`/undo-town/api/events`),
+`/undo-town/api/fresh` and `/undo-town/healthz`. `/undo-town` without its last slash leads to `/undo-town/`, and
+any other path is a 404, with one exception: `/healthz` also answers at the root, so a health check doesn't
+need to know the base. A proxy or Worker in front should pass the path on as it is, base and all. With
+`BASE_PATH` unset, the same image works at `/` as before.
+
+The base may have several parts (`/demos/undo-town/`) made of letters, digits and `- . _ ~`; a missing first or last
+slash is added. Anything else stops the container at once with a sentence saying so. In Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` before `docker run`, or Git Bash turns `/undo-town/` into a Windows path on its way in.
+
+**How.** Only the server knows the base. The pages ask for everything with relative URLs (`api/state`, not
+`/api/state`), so the browser puts the base in front by itself. The front door takes the base off again before it
+looks at the path, so the recorder behind it, and all its routes, stay exactly as they are at `/`
+([`internal/basepath`](internal/basepath/basepath.go)). `undo-town record` reads `BASE_PATH` too, if you run the
+recorder on its own; `compose.yaml` doesn't pass it on, so `docker compose up` is always at `/`.
+
+**Tests.** `TestThePagesAskWithRelativeURLs` fails if any page, script or style names a path from the root, which
+would skip the base. `TestEverythingLivesUnderTheBasePath` asks for every kind of route under a base, locally and in
+public mode, and `TestTheGateUnderABasePath` does the same for the front door. For real, `tools/basecheck.mjs`
+opens the town in a headless browser, presses the red button and Undo, steps the slider back to the red button and
+returns to Live, and follows "How it works" and "Back to the town", while it watches every request the browser
+makes: each must stay under the base and be answered, and the live stream must open on both pages. It first waits
+up to 30 s for the town to be live, so the two commands can be pasted together:
+
+```
+docker run --rm -d --name undo-town-base -p 127.0.0.1:8099:8080 -e PUBLIC_MODE=1 -e BASE_PATH=/undo-town/ undo-town-demo
+node tools/basecheck.mjs --url http://127.0.0.1:8099/undo-town/
+docker stop undo-town-base
+```
+
+In Git Bash on Windows, put `MSYS_NO_PATHCONV=1` in front of `docker run`; otherwise Git Bash turns `/undo-town/`
+into a Windows folder, and the town stops at once and says so in `docker logs`.
+
 ## Kill it, and measure it
 
 Two commands put the promises to the test. Each starts with a fresh database of its own, apart from the
@@ -466,8 +728,9 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Good to know
 
-- **It isn't a backup system and isn't for production.** It's a demo for one viewer on one computer.
-  There are no logins, and it only answers on 127.0.0.1.
+- **It isn't a backup system and isn't for production.** It's a demo: locally for one viewer on one computer,
+  answering only on 127.0.0.1, or as a public demo on a website, where it has no logins, keeps strangers within
+  small limits and throws its town away every half hour ([public demo](#run-it-as-a-public-demo)).
 - **Table shapes and names are fixed.** Postgres's change feed doesn't include changes such as a new
   column or `ALTER TABLE ... RENAME`. At the first change to a row after a table has a new shape, a new
   name or another schema, the recorder stops recording that table, and says so on the page and in its
@@ -492,6 +755,12 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Not done, or not checked
 
+- **The public demo was never run behind a real Worker.** Everything in [Run it as a public demo](#run-it-as-a-public-demo)
+  was checked against the container itself on this PC, with `curl` and a headless browser: a changed `Host` with
+  `Sec-Fetch-Site: same-origin` (accepted), a changed `Host` without it (403), `CF-Connecting-IP` with
+  `BEHIND_PROXY`. How a Worker passes on headers and server-sent events, and how fast a sleeping Cloudflare
+  container wakes, are for whoever sets it up to see.
+
 - **The "how it works" page is small on a phone.** The whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
   A short window shrinks it a little too (not below 70%), so the news under it stays in view; `tools/fitcheck.mjs`
   checks that at common window sizes.
@@ -509,6 +778,9 @@ long that Postgres gives up keeping its log (512 MB here).
 - **The diagram in [How the data flows](#how-the-data-flows) was never drawn to check it.** It uses only ordinary
   Mermaid flowchart syntax, which GitHub draws, but no Mermaid was at hand while building.
 - **The half-written records in the crash test are made by the test,** because a `SIGKILL` almost never lands inside a write.
+- **The crash test and the big measurements were run once, on 13 December 2026,** and not again since. The recorder
+  and the history files haven't changed since then; the pages, undo, the pause button and the one-container image
+  have. The one-container figures were measured on the final image.
 - **Small things:** after a big table restore the undo bar can wrap to three lines, and while you look at the past, an
   "Undone" label in the list describes today, not that moment.
 
@@ -521,7 +793,10 @@ long that Postgres gives up keeping its log (512 MB here).
 | `internal/undo` | Takes back one transaction and keeps what came after it, and puts back a row or a table |
 | `internal/describe` | Puts a transaction into a plain sentence |
 | `internal/town` | The tables, the first inhabitants, the townsfolk, their pause switch and the disasters |
-| `internal/web` | The page, the live stream and `/metrics` for Prometheus |
+| `internal/web` | The page, the live stream, `/healthz`, `/metrics` for Prometheus, and the rules of public mode (`public.go`) |
+| `internal/demo`, `cmd/undo-town/demo.go` | The one-container demo: the supervisor, its front door with `/healthz`, and baking the town |
+| `internal/basepath` | Serving everything under a base path such as `/undo-town/` |
+| `Dockerfile.demo`, `demo` | The one-container image, its Postgres settings and the script that bakes the town into it |
 | `cmd/bench`, `internal/bench` | The crash test and the measurements (see above), with a town-like load |
 | `bench/results` | What they found the last time they ran |
 | `tools/shot.mjs` | Takes a picture of the page with a headless browser |
@@ -530,6 +805,10 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs docs/flow.gif --mp4 docs/flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
 | `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable, and that the diagram keeps its size when the signs' live lines get longer (`node tools/fitcheck.mjs`) |
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
+| `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`; with `--public`, as a website runs it, `demo-public.md`) |
+| `tools/freshcheck.mjs` | Checks the public demo's fresh starts and its dozing townsfolk in a headless browser (see [Fresh every half hour](#fresh-every-half-hour-asleep-when-nobody-watches)) |
+| `tools/basecheck.mjs` | Checks a town under its base path in a headless browser: disaster, Undo, the slider and both pages, with every request under the base (see [Under a base path](#under-a-base-path)) |
+| `tools/live.mjs` | Waits until a town just started answers 200 on `/healthz`; the two checks above start with it (tested by `tools/live_test.mjs`) |
 | `tools/docs_test.mjs` | Checks that every clip and picture the README links to is in `docs`, and that each page has its clip |
 | `docs` | The clips and the pictures in this README |
 
@@ -537,6 +816,11 @@ long that Postgres gives up keeping its log (512 MB here).
 
 `TOWN_RATE` is the number of transactions per second in town. It is 1 unless you set it, for example
 with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; docker compose up`).
+
+The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
+(8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
+`PUBLIC_MODE`, `BEHIND_PROXY`, `STREAM_IDLE`, `RESET_EVERY`, `RESET_HISTORY_MB`, `IDLE_PAUSE` and `BASE_PATH` are for
+running it on a website: see [Run it as a public demo](#run-it-as-a-public-demo).
 
 ## Tests
 
@@ -549,7 +833,7 @@ go test ./...
 The undo bar, the slider, the diagram's dots and the README's clips and pictures have a few tests of their own, which need Node 22 or newer and no browser:
 
 ```
-node --test "internal/web/*_test.mjs" tools/docs_test.mjs
+node --test "internal/web/*_test.mjs" tools/docs_test.mjs tools/demostats_test.mjs tools/live_test.mjs
 ```
 
 The tests against a real Postgres run in Docker, apart from the town. They restart the recorder over and
@@ -563,6 +847,17 @@ docker compose -f compose.test.yaml run --rm test
 docker compose -f compose.test.yaml down -v
 ```
 
+Known vulnerabilities in the code and the libraries it calls are checked with `govulncheck`. On 14 December 2026 it
+reported none, both with Go 1.26.12 (the version the images build with) and with Go 1.27.5:
+
+```
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+```
+
 The crash test and the measurements are described in [Kill it, and measure it](#kill-it-and-measure-it).
 
 Everything used here and its licence is listed in [CREDITS.md](CREDITS.md).
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).

@@ -167,7 +167,7 @@ export class Story {
 
   async ask(query) {
     try {
-      const res = await fetch(`/api/row?${query}`);
+      const res = await fetch(`api/row?${query}`);
       if (!res.ok) throw new Error((await res.text()).trim());
       this.problem = '';
       return await res.json();

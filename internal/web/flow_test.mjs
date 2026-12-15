@@ -1,7 +1,7 @@
 // Tests of what travels the architecture page's diagram: node --test "internal/web/*_test.mjs"
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Flow, GAP, HOLD, Headline, QUEUE, QUIET, ROUTES, HEIGHT_FLOOR, fitDiagram, fitScale, kindOf, waitingText } from './static/flow.js';
+import { Flow, GAP, HOLD, Headline, QUEUE, QUIET, ROUTES, HEIGHT_FLOOR, fitDiagram, fitScale, kindOf, quietNews, waitingText, youNote } from './static/flow.js';
 
 const change = (seq, more = {}) => ({ seq, kind: 'change', text: `change ${seq}`, time: 0, total: 1, ...more });
 
@@ -92,7 +92,8 @@ test('the flow says when it is waiting, and only then', () => {
   run(flow, 1000, 4000, 2000); // it gets there at 3000
   assert.equal(flow.state(3000 + QUIET - 100), 'moving', 'it has only just got there');
   assert.equal(flow.state(3000 + QUIET + 100), 'waiting');
-  assert.equal(flow.state(4000, false), 'lost');
+  assert.equal(flow.state(4000, 'lost'), 'lost');
+  assert.equal(flow.state(4000, 'dozing'), 'dozing', 'a stream closed because nobody was looking is not a lost recorder');
   // While an undo is on its way, it isn't waiting, however long that takes.
   flow.signal({ kind: 'undo', seq: 1 }, 20_000);
   flow.due(20_000);
@@ -169,4 +170,34 @@ test("the visitor's own change keeps the news until it has arrived, and townsfol
   assert.equal(head.offer(undo, 9000), true, 'Undo takes the news from the townsfolk');
   assert.equal(head.offer({ id: 9, kind: 'back' }, 9500), true, "the visitor's own news can follow their own news");
   assert.equal(head.offer(folk(10), 9500 + 60_000), true, 'a dot that never arrives lets go in the end');
+});
+
+// Found in public mode: after the recorder's "bye" (nobody had touched the page for
+// STREAM_IDLE) the header said "Dozing", but the news under the diagram said in red
+// that the recorder was lost, until the mouse moved.
+test('a dozing page says it is dozing, not that the recorder is lost', () => {
+  const flow = new Flow();
+  flow.record(change(1, { townsfolk: true }), 1000); // a dot still on its way when the bye comes
+  assert.equal(flow.state(1000, 'dozing'), 'dozing');
+  const [first, then] = quietNews('dozing');
+  assert.match(first, /^Dozing\./);
+  assert.match(then, /Move the mouse/);
+  for (const words of [first, then]) assert.doesNotMatch(words, /Lost|lost|running\?/);
+  assert.match(quietNews('lost')[0], /Lost the recorder/);
+  assert.deepEqual(quietNews('waiting', { quietFor: 12_000, paused: true }), waitingText(12_000, true));
+});
+
+test('in public mode the architecture page offers no psql', async () => {
+  for (const paused of [true, false]) {
+    assert.doesNotMatch(waitingText(5000, paused, true)[1], /psql/);
+    assert.match(waitingText(5000, paused, false)[1], /psql/, 'locally psql is still offered');
+    assert.doesNotMatch(quietNews('waiting', { quietFor: 5000, paused, open: true }).join(' '), /psql/);
+  }
+  assert.match(waitingText(5000, true, true)[1], /paused/);
+  assert.doesNotMatch(youNote(true), /psql/);
+  assert.match(youNote(true), /disaster buttons/);
+  // The page as served says what youNote says locally, so nothing changes without public mode.
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('./static/architecture.html', import.meta.url), 'utf8');
+  assert.ok(html.includes(`<p class="note">${youNote(false)}</p>`), 'the You sign in architecture.html matches youNote(false)');
 });

@@ -1,4 +1,5 @@
 // The slider under the town: what happened when, and which moment is in view.
+import { away } from './awake.js';
 import { BIG, el } from './feed.js';
 
 const PAUSE = 0.025; // how much of the width a long pause gets, however long it was
@@ -45,9 +46,10 @@ const LONG_PAUSE = 60 * MINUTE;
 // unfold takes the paused stretches of the townsfolk out of the folds. Of course
 // nothing happens while they are paused, but somebody who pressed Pause wants to see
 // that time, not have it folded away. A pause of more than an hour is folded like any
-// other quiet time. A pause that goes on (with an end of 0) lasts until now.
+// other quiet time. A pause that goes on (with an end of 0) lasts until now. So is a
+// doze (a third number, 1): the townsfolk dozed off because nobody was watching.
 export function unfold(folds, paused, now) {
-  const cuts = paused.map(([a, b]) => [a, b || now]).filter(([a, b]) => b - a <= LONG_PAUSE);
+  const cuts = paused.filter(([, , asleep]) => !asleep).map(([a, b]) => [a, b || now]).filter(([a, b]) => b - a <= LONG_PAUSE);
   let out = folds;
   for (const [p, q] of cuts) {
     out = out.flatMap(([a, b]) => (q <= a || p >= b ? [[a, b]] : [[a, p], [q, b]]));
@@ -60,8 +62,9 @@ export function unfold(folds, paused, now) {
 export function pausedAt(paused, time, now) {
   const found = paused.find(([a, b]) => time >= a && time <= (b || now));
   if (!found) return '';
-  const [a, b] = found;
+  const [a, b, asleep] = found;
   const long = agoText((b || now) - a).replace(/ ago$/, '').replace('just now', 'a moment');
+  if (asleep) return b ? `Townsfolk asleep for ${long}, as nobody was watching` : 'Townsfolk asleep, as nobody is watching';
   return b ? `Townsfolk paused for ${long}` : `Townsfolk paused, ${long} so far`;
 }
 
@@ -145,7 +148,9 @@ export class Timeline {
     });
     new ResizeObserver(() => this.draw()).observe(root);
     setInterval(() => document.hidden || this.draw(), 100);
-    setInterval(() => document.hidden || this.refresh(), 4000);
+    // Not while nobody is there (see awake.js): that would keep the public demo
+    // awake for nobody. It catches up within seconds of somebody coming back.
+    setInterval(() => away() || this.refresh(), 4000);
   }
 
   now() {
@@ -162,7 +167,7 @@ export class Timeline {
     const turn = (this.turn = {});
     const keep = this.on.moment()?.time;
     try {
-      const res = await fetch(`/api/timeline?span=${this.span}${keep ? `&keep=${Math.floor(keep)}` : ''}`);
+      const res = await fetch(`api/timeline?span=${this.span}${keep ? `&keep=${Math.floor(keep)}` : ''}`);
       if (!res.ok) return;
       const data = await res.json();
       if (turn !== this.turn || this.dragging) return;
@@ -194,7 +199,8 @@ export class Timeline {
     if (!this.data) return;
     const paused = (this.data.paused ??= []);
     const open = paused.find(([, b]) => !b);
-    if (state.paused && !open) paused.push([state.since, 0]);
+    if (state.paused && !open) paused.push(state.asleep ? [state.since, 0, 1] : [state.since, 0]);
+    if (state.paused && open && !state.asleep) open.length = 2; // somebody pressed Pause during a doze
     if (!state.paused && open) open[1] = this.now();
     this.draw();
     this.refresh();
@@ -356,7 +362,7 @@ export class Timeline {
   wordsFor(seq) {
     if (!this.words.has(seq)) {
       this.words.set(seq, '');
-      fetch(`/api/history?before=${seq + 1}&limit=1`).then((r) => r.json()).then(([r]) => this.words.set(seq, r?.text ?? '')).catch(() => this.words.delete(seq));
+      fetch(`api/history?before=${seq + 1}&limit=1`).then((r) => r.json()).then(([r]) => this.words.set(seq, r?.text ?? '')).catch(() => this.words.delete(seq));
     }
     return this.words.get(seq);
   }

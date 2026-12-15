@@ -1,5 +1,7 @@
+import { DOZING } from './awake.js';
 import { applyRecord, connect, rowsThatDiffer, tablesOf } from './data.js';
 import { el, Feed } from './feed.js';
+import { Fresh } from './fresh.js';
 import { NOTHING, Oops, strike } from './oops.js';
 import { Rewind } from './rewind.js';
 import { atHour, Scene } from './scene.js';
@@ -11,12 +13,15 @@ import { agoText, clockText, Timeline } from './timeline.js';
 const $ = (id) => document.getElementById(id);
 
 drawLogo($('logo'));
-const scene = new Scene($('town'), await (await fetch('/town.map')).text());
+const scene = new Scene($('town'), await (await fetch('town.map')).text());
 // ?hour=12 keeps the sun where it is, which is handy for pictures.
 const hour = new URLSearchParams(location.search).get('hour');
 scene.clock = () => (hour !== null ? atHour(Number(hour) || 0) : (rewind.past?.time ?? Date.now()));
 // Undoing happens in the live town, so that is where to watch it.
 const oops = new Oops($('oops'), () => rewind.live());
+// The public demo starts afresh now and then; this says when, and follows.
+const fresh = new Fresh($('fresh'));
+fresh.start();
 const feed = new Feed($('feed'), { point: (table, row) => scene.point(table, row), undo: (seq, text) => oops.undo(seq, text), open: openStory });
 let tables = {}; // the live town, also while looking at the past
 let inView = tables; // the town in the picture
@@ -24,8 +29,8 @@ let newest = 0; // the last record we have heard of
 let opened = false;
 
 connect({
-  async load(fresh, seq) {
-    tables = fresh;
+  async load(loaded, seq) {
+    tables = loaded;
     newest = seq;
     if (!rewind.past) {
       inView = tables;
@@ -51,10 +56,16 @@ connect({
     oops.hear(record);
   },
   stats(s) {
+    fresh.found();
     showStats(s);
     townsfolk.hear(s.townsfolk);
   },
-  lost: () => setStatus('lost', 'Lost the recorder. Trying again.'),
+  lost() {
+    fresh.lost();
+    if (fresh.resetting) setStatus('starting', 'Making a fresh town');
+    else setStatus('lost', 'Lost the recorder. Trying again.');
+  },
+  dozing: () => setStatus('dozing', DOZING),
 });
 
 // --- What happened to this ---
@@ -70,8 +81,8 @@ const story = new Story($('story'), {
   },
   go: (seq) => rewind.goto(seq),
   // If this row is all that the change was about, then it's the same as undoing it.
-  undo: (c, query) => (c.others ? oops.repair(`/api/undo/${c.seq}?${query}`) : oops.undo(c.seq, c.text)),
-  restore: (seq, query) => oops.repair(`/api/restore/${seq}?${query}`),
+  undo: (c, query) => (c.others ? oops.repair(`api/undo/${c.seq}?${query}`) : oops.undo(c.seq, c.text)),
+  restore: (seq, query) => oops.repair(`api/restore/${seq}?${query}`),
   closed() {
     $('story').hidden = true;
     $('diary').hidden = false;
@@ -148,7 +159,7 @@ function offerTables(moment) {
   const buttons = rows.map(([name, n]) => {
     const title = `${n === 1 ? 'One row is' : `${n.toLocaleString()} rows are`} different now. This puts the whole table back as it was then, in the live database. You can undo it.`;
     const b = el('button', { type: 'button', title }, `${NAMES[name]} `, el('span', { textContent: n.toLocaleString() }));
-    b.addEventListener('click', () => oops.repair(`/api/restore/${moment.seq}?table=${name}`));
+    b.addEventListener('click', () => oops.repair(`api/restore/${moment.seq}?table=${name}`));
     return b;
   });
   const text = rows.length ? 'You are only looking. Or put a whole table back:' : 'You are only looking. Nothing has changed since.';
@@ -189,12 +200,19 @@ pressOne($('span'), (b) => timeline.show(Number(b.dataset.span)));
 // offerLatest looks for something that happened moments ago. The stream doesn't
 // carry changes of thousands of rows, and the page may have been opened just now.
 async function offerLatest() {
-  const res = await fetch('/api/history?limit=50');
+  const res = await fetch('api/history?limit=50');
   if (!res.ok) return;
   oops.catchUp(await res.json());
 }
 
-for (const d of await (await fetch('/api/disasters')).json()) {
+// How to reach psql depends on how the town runs (Compose, or one container).
+// In the public demo nobody outside can reach psql, so the hint goes.
+fetch('api/about').then((r) => r.json()).then(({ psql, public: open }) => {
+  if (open) document.querySelector('.try').hidden = true;
+  else if (psql) document.querySelector('.try code').textContent = psql;
+}).catch(() => {});
+
+for (const d of await (await fetch('api/disasters')).json()) {
   const worst = !$('disasters').children.length;
   const b = el('button', { type: 'button', className: worst ? 'disaster worst' : 'disaster', title: `${d.sql}\n\n${d.moral}` },
     el('span', { className: 'label', textContent: d.label }), el('code', { textContent: d.sql }));

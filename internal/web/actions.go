@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -98,20 +99,30 @@ func (s *Server) repairWith(w http.ResponseWriter, r *http.Request, kind, alread
 func (s *Server) strike(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	var rows int64
-	conn, err := recorder.Connect(ctx, s.url, "undo-town disasters")
-	if err == nil {
-		defer conn.Close(context.WithoutCancel(ctx))
-		rows, err = town.Strike(ctx, conn, r.PathValue("id"))
-	}
-	if errors.Is(err, town.ErrNoSuchDisaster) {
+	rows, err := s.strikeWith(ctx, r.PathValue("id"), int64(s.public.MaxRows))
+	var big town.TooBig
+	switch {
+	case errors.Is(err, town.ErrNoSuchDisaster):
 		http.Error(w, "There is no such disaster.", http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	case errors.As(err, &big):
+		http.Error(w, big.Error(), http.StatusConflict)
+	case err != nil:
 		s.log.Error("disaster failed", "id", r.PathValue("id"), "reason", err)
 		http.Error(w, "The database wouldn't do it. The town is safe, for now.", http.StatusBadGateway)
-		return
+	default:
+		writeJSON(w, map[string]int64{"rows": rows})
 	}
-	writeJSON(w, map[string]int64{"rows": rows})
+}
+
+func (s *Server) strikeInDatabase(ctx context.Context, id string, maxRows int64) (int64, error) {
+	// Unknown ones are turned away before the database is bothered.
+	if !slices.ContainsFunc(town.Disasters, func(d town.Disaster) bool { return d.ID == id }) {
+		return 0, town.ErrNoSuchDisaster
+	}
+	conn, err := recorder.Connect(ctx, s.url, "undo-town disasters")
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	return town.StrikeWithin(ctx, conn, id, maxRows)
 }

@@ -116,12 +116,12 @@ func TestArchitecturePageIsLinkedBothWays(t *testing.T) {
 		return string(body)
 	}
 	town := get("/")
-	if !strings.Contains(town, `href="/architecture"`) {
+	if !strings.Contains(town, `href="architecture"`) {
 		t.Error("the town page has no link to the architecture page")
 	}
 	for _, path := range []string{"/architecture", "/architecture.html"} {
 		page := get(path)
-		if !strings.Contains(page, `href="/"`) {
+		if !strings.Contains(page, `href="./"`) {
 			t.Errorf("%s has no link back to the town", path)
 		}
 		// The blocks, in order from the page to Postgres, and the townsfolk.

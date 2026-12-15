@@ -67,12 +67,13 @@ func (f *townsfolk) stretches(ctx context.Context, maxAge time.Duration, wait bo
 	return append([]town.Stretch(nil), f.known...), !f.read.IsZero()
 }
 
-func (f *townsfolk) refresh(ctx context.Context) {
+// refresh reads the pauses again. It says whether it could.
+func (f *townsfolk) refresh(ctx context.Context) bool {
 	select {
 	case f.reading <- struct{}{}:
 		defer func() { <-f.reading }()
 	case <-ctx.Done():
-		return
+		return false
 	}
 	f.mu.Lock()
 	f.tried = time.Now()
@@ -81,15 +82,28 @@ func (f *townsfolk) refresh(ctx context.Context) {
 	defer cancel()
 	pool, err := f.pool()
 	if err != nil {
-		return
+		return false
 	}
 	list, err := town.Pauses(ctx, pool, pausesKept)
 	if err != nil {
-		return
+		return false
 	}
 	f.mu.Lock()
 	f.known, f.read = list, time.Now()
 	f.mu.Unlock()
+	return true
+}
+
+// reread reads the switch again straight after it was flipped. What was known
+// before stays known meanwhile: forgetting it first would leave any page that
+// asks during that moment with no answer at all (a 502).
+func (f *townsfolk) reread(ctx context.Context) (jsonTownsfolk, bool) {
+	if !f.refresh(ctx) {
+		return jsonTownsfolk{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return describeTownsfolk(f.known), true
 }
 
 // flip pauses or resumes, and reads the switch again straight after.
@@ -107,11 +121,8 @@ func (f *townsfolk) flip(ctx context.Context, pause bool) (jsonTownsfolk, error)
 	if err != nil {
 		return jsonTownsfolk{}, err
 	}
-	f.mu.Lock()
-	f.tried, f.read = time.Time{}, time.Time{}
-	f.mu.Unlock()
-	if list, ok := f.stretches(ctx, 0, true); ok {
-		return describeTownsfolk(list), nil
+	if now, ok := f.reread(ctx); ok {
+		return now, nil
 	}
 	if pause {
 		return jsonTownsfolk{Paused: true, Since: began.UnixMilli()}, nil
@@ -121,20 +132,22 @@ func (f *townsfolk) flip(ctx context.Context, pause bool) (jsonTownsfolk, error)
 
 type jsonTownsfolk struct {
 	Paused bool  `json:"paused"`
-	Since  int64 `json:"since,omitempty"` // when the pause began, in milliseconds
+	Since  int64 `json:"since,omitempty"`  // when the pause began, in milliseconds
+	Asleep bool  `json:"asleep,omitempty"` // nobody chose it: they dozed off while nobody watched
 }
 
 func describeTownsfolk(list []town.Stretch) jsonTownsfolk {
 	if n := len(list); n > 0 && list[n-1].To.IsZero() {
-		return jsonTownsfolk{Paused: true, Since: list[n-1].From.UnixMilli()}
+		return jsonTownsfolk{Paused: true, Since: list[n-1].From.UnixMilli(), Asleep: list[n-1].Asleep}
 	}
 	return jsonTownsfolk{}
 }
 
 // pausedStretches turns the pauses that reach into [from, ...] into pairs of
-// milliseconds for the timeline. A pause that goes on has 0 as its end.
-func pausedStretches(list []town.Stretch, from time.Time) [][2]int64 {
-	out := [][2]int64{}
+// milliseconds for the timeline. A pause that goes on has 0 as its end. A doze
+// (nobody was watching) has a third number, 1.
+func pausedStretches(list []town.Stretch, from time.Time) [][]int64 {
+	out := [][]int64{}
 	for _, s := range list {
 		if !s.To.IsZero() && s.To.Before(from) {
 			continue
@@ -143,7 +156,11 @@ func pausedStretches(list []town.Stretch, from time.Time) [][2]int64 {
 		if !s.To.IsZero() {
 			to = s.To.UnixMilli()
 		}
-		out = append(out, [2]int64{s.From.UnixMilli(), to})
+		p := []int64{s.From.UnixMilli(), to}
+		if s.Asleep {
+			p = append(p, 1)
+		}
+		out = append(out, p)
 	}
 	return out
 }

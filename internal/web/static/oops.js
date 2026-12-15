@@ -29,7 +29,7 @@ export async function post(path) {
   return res.json();
 }
 
-export const strike = (id) => post(`/api/disasters/${id}`);
+export const strike = (id) => post(`api/disasters/${id}`);
 
 const sentences = (text, left = '') => `${text.replace(/\.$/, '')}. ${left}`.trim();
 
@@ -154,7 +154,7 @@ export class Oops {
     // Undo is quick, so only mention the wait if there is one.
     const slow = setTimeout(() => this.show('busy', 'Putting it back', '', OFFER), 400);
     try {
-      const res = await post(`/api/undo/${seq}`);
+      const res = await post(`api/undo/${seq}`);
       clearTimeout(slow);
       this.settled(seq, res.text, res.left);
     } catch (err) {

@@ -1,0 +1,33 @@
+# The whole town in one small container, for a public demo:
+#
+#   docker build -f Dockerfile.demo -t undo-town-demo .
+#   docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 undo-town-demo
+#
+# Postgres 18, the recorder and the townsfolk run as the user "town" under a
+# small supervisor (`undo-town demo`), which also opens the front door on PORT:
+# GET /healthz answers 503 until the town is live, then 200. Postgres listens
+# only on a Unix socket inside the container. `docker compose up` doesn't use
+# this file; see the README, "The town in one container".
+
+FROM golang:1.26.12-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /undo-town ./cmd/undo-town
+
+FROM postgres:18.7-alpine
+RUN adduser -D -u 10001 -h /town town && install -d -o town -g town -m 700 /town/run
+COPY --from=build /undo-town /usr/local/bin/undo-town
+COPY demo/postgresql.conf /etc/undo-town/postgresql.conf
+COPY --chmod=755 demo/bake.sh /usr/local/bin/undo-town-bake
+USER town
+WORKDIR /town
+# The ready-made town: Postgres's files and the history, with slot and snapshot.
+RUN undo-town-bake
+ENV PORT=8080 TOWN_RATE=1 \
+    PGHOST=/town/run PGUSER=town PGDATABASE=town \
+    PSQL_HINT="docker exec -it <container> psql"
+EXPOSE 8080
+HEALTHCHECK --interval=5s --timeout=3s --start-period=60s CMD ["undo-town", "health"]
+ENTRYPOINT ["undo-town", "demo"]

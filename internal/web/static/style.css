@@ -61,6 +61,7 @@ h1 { line-height: 0; }
 
 .status[data-state="recording"]::before { background: #ee6a5f; animation: blink 2s steps(2, jump-none) infinite; }
 @keyframes blink { to { opacity: .35; } }
+.status[data-state="dozing"]::before { background: #8fb4e6; }
 
 /* The way to the architecture page. */
 .how-link {
@@ -458,6 +459,9 @@ main {
 .numbers dd { font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; min-width: 4.2ch; white-space: nowrap; }
 
 .try { font-size: 13px; color: #cdbccb; flex: 1 1 300px; }
+.reset-note { font-size: 13px; color: #cdbccb; flex: 1 1 300px; margin: 0; }
+.reset-note[hidden] { display: none; }
+.reset-note[data-soon="true"] { color: var(--paper); font-weight: 600; }
 .try code { white-space: nowrap; } /* a command is copied whole, so it is never broken in two */
 
 code {

@@ -22,9 +22,19 @@ func TestPausedStretchesForTheTimeline(t *testing.T) {
 	}
 	// Pauses that ended before the timeline begins are left out. One that goes on
 	// has no end yet.
-	want := [][2]int64{{100_000, 130_000}, {200_000, 0}}
+	want := [][]int64{{100_000, 130_000}, {200_000, 0}}
 	if got := pausedStretches(list, at(120)); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+	// A doze (nobody watching) has a third number, 1.
+	list[1].Asleep = true
+	want = [][]int64{{100_000, 130_000, 1}, {200_000, 0}}
+	if got := pausedStretches(list, at(120)); !reflect.DeepEqual(got, want) {
+		t.Errorf("with a doze: got %v, want %v", got, want)
+	}
+	list[2].Asleep = true
+	if got := describeTownsfolk(list); got != (jsonTownsfolk{Paused: true, Since: 200_000, Asleep: true}) {
+		t.Errorf("dozing: %+v", got)
 	}
 	if got := pausedStretches(nil, at(0)); got == nil || len(got) != 0 {
 		t.Errorf("no pauses should be an empty list for JSON, got %#v", got)
