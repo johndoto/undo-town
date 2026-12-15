@@ -2,3 +2,5 @@
 *.md
 docs
 history-data
+deploy
+**/node_modules

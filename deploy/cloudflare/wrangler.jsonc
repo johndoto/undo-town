@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "undo-town",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Only the custom domain: no workers.dev address or preview links that would skip it.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "undo-town.johndoto.com", "custom_domain": true }],
+  "assets": { "directory": "./public" },
+  "containers": [
+    {
+      "class_name": "Town",
+      "image": "../../Dockerfile.demo",
+      "image_build_context": "../..",
+      // 1/4 vCPU, 1 GiB, 4 GB disk. The town measured 79 MiB at its busiest.
+      "instance_type": "basic",
+      // One town for everybody, and never a second one to pay for.
+      "max_instances": 1,
+    },
+  ],
+  "durable_objects": { "bindings": [{ "name": "TOWN", "class_name": "Town" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Town"] }],
+  "vars": {
+    // 20 hours of a basic instance stays inside what Workers Paid includes each month (25 GiB-hours of memory).
+    "AWAKE_HOURS_PER_MONTH": "20",
+  },
+  "observability": { "enabled": true },
+}

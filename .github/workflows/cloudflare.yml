@@ -1,0 +1,89 @@
+# Tests the Cloudflare Worker and its container on every pull request, with no secrets,
+# and deploys to undo-town.johndoto.com after a merge to main.
+name: Cloudflare
+
+on:
+  pull_request:
+    paths:
+      - deploy/cloudflare/**
+      - Dockerfile.demo
+      - demo/**
+      - cmd/**
+      - internal/**
+      - go.mod
+      - go.sum
+      - docs/undo.mp4
+      - docs/oops.png
+      - .github/workflows/cloudflare.yml
+  push:
+    branches: [main]
+    paths:
+      - deploy/cloudflare/**
+      - Dockerfile.demo
+      - demo/**
+      - cmd/**
+      - internal/**
+      - go.mod
+      - go.sum
+      - docs/undo.mp4
+      - docs/oops.png
+      - .github/workflows/cloudflare.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: deploy/cloudflare
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: deploy/cloudflare/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      # Runs the Worker and the real container locally (Linux can; Windows can't), then wakes it.
+      - name: Start the Worker
+        run: npm run dev -- --port 8788 > dev.log 2>&1 &
+      - run: npm run smoke
+      - name: Worker log
+        if: failure()
+        run: tail -n 200 dev.log
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The token lives in this environment, which only main may use.
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: deploy/cloudflare/package-lock.json
+      - run: npm ci
+      - run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Check the live site without waking it
+        run: npm run smoke -- --base https://undo-town.johndoto.com --asleep-only

@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; --ink: #2b2118; --paper: #f4ead8; --red: #c8322b; }
+@media (prefers-color-scheme: dark) { :root { --ink: #f1e6d2; --paper: #1d1813; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 3rem; }
+h1 { font: 700 2.4rem/1.1 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.02em; margin: 0 0 0.75rem; }
+.lede { font-size: 1.1rem; }
+video { display: block; width: 100%; height: auto; margin: 1.25rem 0; border: 3px solid var(--ink); image-rendering: pixelated; background: #000; }
+button { font: 700 1.1rem ui-monospace, monospace; color: #fff; background: var(--red); border: 3px solid var(--ink);
+  padding: 0.7rem 1.4rem; cursor: pointer; box-shadow: 4px 4px 0 var(--ink); }
+button:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+button:disabled { opacity: 0.6; cursor: progress; }
+#news { min-height: 1.5em; }
+.asleep { font-weight: 600; }
+.links a { color: inherit; }

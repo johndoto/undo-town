@@ -406,6 +406,9 @@ container: a quarter of a CPU, 1 GiB of memory, and a disk that starts empty eve
 It is the one-container image from above with **public mode** switched on. Public mode lets strangers in, and
 takes away whatever a stranger could misuse.
 
+The Worker that runs it on <https://undo-town.johndoto.com>, woken by a click and with a monthly allowance of
+awake hours, is in [`deploy/cloudflare`](deploy/cloudflare/README.md).
+
 ![The public demo just after its red button: every house gone and the bar "Deleted 40 buildings and 12 shops, 66 people lost their homes" with Undo. Under the disasters, instead of the psql hint, the page says "The town starts afresh in 29 minutes, so do your worst."](docs/public.png)
 
 *The same page in public mode: no psql hint, and a line saying when the town starts afresh.*
