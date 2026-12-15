@@ -18,7 +18,7 @@ includes anything you do yourself in `psql`, and all of it can be undone.
 **In this README:** [run it](#run-it) · [how the data flows](#how-the-data-flows) ·
 [undo](#how-undo-works) · [restore](#how-restoring-works) · [rewind](#how-rewinding-works) ·
 [pause](#how-pausing-works) · [the "how it works" page](#see-how-it-works) · [why these tools](#why-these-tools) ·
-[one container](#the-town-in-one-container) · [kill it, and measure it](#kill-it-and-measure-it) ·
+[one container](#the-town-in-one-container) · [public demo](#run-it-as-a-public-demo) · [kill it, and measure it](#kill-it-and-measure-it) ·
 [try to break it](#try-to-break-it) · [good to know](#good-to-know) ·
 [not done, or not checked](#not-done-or-not-checked)
 
@@ -373,7 +373,7 @@ it, which Postgres takes for a second postmaster and refuses to start. So proces
 leftover lock files once, before it starts anything. Postgres has no network port at all: it listens only on a Unix socket inside the
 container (`demo/postgresql.conf`), and logging in over TCP is refused even if a port is ever switched on.
 
-**Ready in under a second, on the machine it was measured on.** The town is baked into the image while it is built (`demo/bake.sh`): `initdb`,
+**Ready in about a second, on the machine it was measured on.** The town is baked into the image while it is built (`demo/bake.sh`): `initdb`,
 the tables and their first inhabitants, the replication slot and the recorder's first snapshot. A new
 container copies that baked town (about 47 MB) and carries on from it, so it doesn't wait for any of those steps.
 
@@ -389,35 +389,95 @@ its own too (200 while it follows the change feed), also under Compose.
 
 | | |
 | --- | --- |
-| Startup: `docker start` of a new container until `/healthz` says 200 | 0.63 s (median of 3 cold starts; slowest 0.70 s). The first 503 came after 0.17 s |
-| Idle memory: townsfolk at their usual pace, nobody watching | 64 MiB (median), 69 MiB at most |
-| Busy memory: 5 open pages, a disaster and its Undo back to back, 2 visitors dragging the slider | 76 MiB (median), 84 MiB at most, using the whole quarter CPU |
+| Startup: `docker start` of a new container until `/healthz` says 200 | 0.73 s (median of 3 cold starts; slowest 0.95 s). The first 503 came after 0.17 s |
+| Idle memory: townsfolk at their usual pace, nobody watching | 61 MiB (median), 67 MiB at most |
+| Busy memory: 5 open pages, a disaster and its Undo back to back, 2 visitors dragging the slider | 72 MiB (median), 79 MiB at most, using the whole quarter CPU |
 
-Memory is counted the way `docker stats` counts it. The cgroup's own peak since the start, file cache included, was 135 MiB.
-The busy minute got through 86 disasters, 86 undos and 5,053 rewinds without a failed request. The script
+Memory is counted the way `docker stats` counts it. The cgroup's own peak since the start, file cache included, was 150 MiB.
+The busy minute got through 112 disasters, 112 undos and 6,357 rewinds without a failed request. The script
 builds the image, starts its own container (`undo-town-demostats`, port 8080), really presses the disasters in
-it, and removes it at the end. `--runs`, `--idle` and `--busy` change how long it takes.
+it, and removes it at the end. `--runs`, `--idle` and `--busy` change how long it takes. The same image started
+as a website would run it is measured in [Run it as a public demo](#run-it-as-a-public-demo).
 
-### Public mode
+## Run it as a public demo
 
-Locally, the page answers only to 127.0.0.1 and `localhost`, and has no limits. For a website, start the
-one-container image with public mode on:
+This part is for whoever puts the town on a website, behind a Cloudflare Worker (or another proxy) in a small
+container: a quarter of a CPU, 1 GiB of memory, and a disk that starts empty every time the container wakes up.
+It is the one-container image from above with **public mode** switched on. Public mode lets strangers in, and
+takes away whatever a stranger could misuse.
+
+![The public demo just after its red button: every house gone and the bar "Deleted 40 buildings and 12 shops, 66 people lost their homes" with Undo. Under the disasters, instead of the psql hint, the page says "The town starts afresh in 29 minutes, so do your worst."](docs/public.png)
+
+*The same page in public mode: no psql hint, and a line saying when the town starts afresh.*
+
+**Start it**
 
 ```
-docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1 undo-town-demo
+docker build -f Dockerfile.demo -t undo-town-demo .
+docker run --memory 1g --cpus 0.25 -p 127.0.0.1:8080:8080 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1 -e BASE_PATH=/undo-town/ undo-town-demo
 ```
+
+Leave out `BASE_PATH` if the town has a host name of its own and lives at `/`. In Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` in front of `docker run` (see [Under a base path](#under-a-base-path)).
+
+**What the Worker needs to know**
+
+- **Port:** the container answers HTTP on **8080** (set `PORT` to change it). There is no TLS inside; the
+  Worker does that. Postgres has no port at all.
+- **Health:** `GET /healthz` says `503 not yet: <reason>` until Postgres, the recorder and the townsfolk are all
+  running and the recorder is recording, then `200 ok: the town is live`. It answers at the root and under `BASE_PATH`, from the
+  container's first moment. It also says 503 for the second or so while the town starts afresh (below). Every
+  other page meanwhile gets a small "waking up" page that tries again by itself, so a visitor who arrives during
+  a cold start lands in the town without doing anything.
+- **Cold start:** a container whose disk is empty copies the town baked into the image and is live in about a
+  second (measured below). There is nothing to keep between sleeps: each wake-up is a fresh town.
+- **Pass requests on as they came:** path (base and all), query, method, body and headers. Two headers matter:
+  `CF-Connecting-IP`, which Cloudflare sets, is how the town tells visitors apart for its rate limits (only
+  with `BEHIND_PROXY=1`); and the browser's `Sec-Fetch-Site` (or `Origin` with the visitor's `Host`), which is how
+  it refuses POSTs from other sites. If the Worker changes `Host` and also drops `Sec-Fetch-Site`, every disaster
+  and Undo gets 403.
+- **Live streams** are server-sent events (`GET api/events`, from both pages), each open for up to
+  `STREAM_IDLE`. The Worker should pass them through as they come, not buffer them. At most 50 are open at once.
+- **Sleeping:** with no page open for `IDLE_PAUSE` the townsfolk doze off and the container does next to nothing
+  (2% of one CPU, measured below). A page left open but unused closes its stream after `STREAM_IDLE` and then
+  asks for nothing, so it doesn't keep the container awake. `GET /healthz` doesn't wake the townsfolk.
+
+**Environment variables.** All of them are optional.
 
 | Variable | What it does |
 | --- | --- |
-| `PUBLIC_MODE` | `1` or `true` switches public mode on. Unset, or `0`, everything behaves as above |
-| `BEHIND_PROXY` | `1` when Cloudflare (or another proxy you trust) is in front and sets `CF-Connecting-IP`. Only then is that header believed, because anybody can send it |
+| `PUBLIC_MODE` | `1` or `true` switches public mode on. Unset, or `0`, the town behaves as it does locally. Anything else stops the container at once with a sentence saying so |
+| `BEHIND_PROXY` | `1` when Cloudflare (or another proxy you trust) is in front and sets `CF-Connecting-IP`. Only then is that header believed, because anybody can send it. Without it the town goes by the address its front door sees, which behind a proxy may be the same for everybody, so one visitor's rate limit would apply to all |
+| `BASE_PATH` | The path the town lives under, such as `/undo-town/`. Unset: `/`. See [Under a base path](#under-a-base-path) |
+| `PORT` | The port the container answers on. `8080` unless set; publish the same port with `-p` |
 | `STREAM_IDLE` | How long a live stream lasts before it is closed, such as `10m` (the default) or `30s` |
 | `RESET_EVERY` | How long a town lives before it starts afresh: `30m` in public mode unless set, at least `10s`, or `0` for never. Unset without public mode: never |
 | `RESET_HISTORY_MB` | Start afresh sooner once the history passes this many MB (a million bytes): `64` in public mode unless set, or `0` for no limit |
 | `IDLE_PAUSE` | How long the townsfolk go on with no page open before they doze off: `1m` unless set, or `0` for never. Public mode only |
-| `BASE_PATH` | The path the town lives under, such as `/undo-town/`. Unset: `/`. See [Under a base path](#under-a-base-path) |
+| `TOWN_RATE` | Transactions a second in town, `1` unless set. Higher makes a busier town and a faster-growing history |
+| `PSQL_HINT` | The psql command the page suggests. Not shown in public mode |
 
-What public mode changes, and why ([`internal/web/public.go`](internal/web/public.go)):
+The image also sets `PGHOST`, `PGUSER` and `PGDATABASE` for its own Postgres; leave those alone.
+
+**Measured** by `node tools/demostats.mjs --public` on Docker on a Windows desktop PC, with the image started with
+`--memory 1g --cpus 0.25 -e PUBLIC_MODE=1 -e BEHIND_PROXY=1` and `-p`. Full report:
+[`bench/results/demo-public.md`](bench/results/demo-public.md).
+
+| | |
+| --- | --- |
+| Startup: `docker start` of a new container until `/healthz` says 200 | 0.91 s (median of 3 cold starts; slowest 0.98 s). The first 503 came after 0.23 s |
+| Idle memory: no page open, so the townsfolk are asleep (they dozed off 62 s after the start) | 58 MiB (median), 65 MiB at most, 1.9% of one CPU |
+| Busy memory: 5 open pages, a disaster and its Undo back to back from 96 different visitor addresses, 2 visitors dragging the slider | 73 MiB (median), 78 MiB at most, using the whole quarter CPU |
+
+The cgroup's own peak, file cache included, was 123 MiB, so 1 GiB leaves plenty of room. The busy minute got through
+96 disasters, 96 undos and 5,384 rewinds without a failed request, and stayed under the rate limits (no 429).
+With `--public` the script waits until the townsfolk have dozed off before it measures idle, and sends each
+disaster and its Undo with a `CF-Connecting-IP` of its own from the range kept for documentation.
+
+### What public mode blocks, and why
+
+Locally, the page answers only to 127.0.0.1 and `localhost`, and has no limits. Public mode changes that, in
+[`internal/web/public.go`](internal/web/public.go):
 
 - **Any host name is accepted**, because a website sits in front under its own name. Requests that change
   something must still come from the town's own page: a POST from another site is refused with 403, by Go's
@@ -431,10 +491,14 @@ What public mode changes, and why ([`internal/web/public.go`](internal/web/publi
 - **Every POST is rate-limited**: 8 at once and then one every 2 seconds per visitor, and 30 at once and then 4 a
   second for everybody together. Over that the answer is `429` with `Retry-After` and a friendly sentence the page
   shows in its bar. GETs, such as dragging the slider, aren't limited. A visitor is their address (IPv6: their /64):
-  from `CF-Connecting-IP` with `BEHIND_PROXY`, otherwise the address the container's front door saw.
+  from `CF-Connecting-IP` with `BEHIND_PROXY`, otherwise the address the container's front door saw. This is so
+  that one visitor, or one script, can't keep a quarter of a CPU busy for everybody else, or fill the history
+  before its next fresh start.
 - **Requests are small**: 414 for an address over 2 KiB, 413 for a body over 1 KiB (the page never sends one),
-  431 for headers over about 12 KiB.
-- **At most 50 live streams are open at once**; one more gets `503` and its page tries again by itself a little later.
+  431 for headers over about 12 KiB. Nothing the page asks for comes near that, and bigger requests would only cost
+  memory.
+- **At most 50 live streams are open at once**, because each one holds memory and a connection for as long as it
+  is open; one more gets `503` and its page tries again by itself a little later.
   **A stream ends after `STREAM_IDLE`.** If somebody has used the page lately, it opens a new one at once and
   misses nothing; otherwise it says "Dozing" (in the header, and on the architecture page under the diagram too)
   until somebody moves the mouse or comes back to the tab. `node tools/dozecheck.mjs` checks this in a headless
@@ -448,6 +512,10 @@ What public mode changes, and why ([`internal/web/public.go`](internal/web/publi
 The tests in [`internal/web/public_test.go`](internal/web/public_test.go) prove each of these rules, and that none of
 them applies with `PUBLIC_MODE` unset. `TestDisastersStayWithinTheirReach` (a Postgres test) checks that each
 disaster's count is at least what it really changes, and that one over the cap changes nothing.
+
+Two more things only happen in public mode, so that a town strangers play with stays small and asleep when
+nobody is looking: it starts afresh every half hour, and its townsfolk doze off when no page is open. Both are
+below.
 
 ### Fresh every half hour, asleep when nobody watches
 
@@ -660,8 +728,9 @@ long that Postgres gives up keeping its log (512 MB here).
 
 ## Good to know
 
-- **It isn't a backup system and isn't for production.** It's a demo for one viewer on one computer.
-  There are no logins, and it only answers on 127.0.0.1.
+- **It isn't a backup system and isn't for production.** It's a demo: locally for one viewer on one computer,
+  answering only on 127.0.0.1, or as a public demo on a website, where it has no logins, keeps strangers within
+  small limits and throws its town away every half hour ([public demo](#run-it-as-a-public-demo)).
 - **Table shapes and names are fixed.** Postgres's change feed doesn't include changes such as a new
   column or `ALTER TABLE ... RENAME`. At the first change to a row after a table has a new shape, a new
   name or another schema, the recorder stops recording that table, and says so on the page and in its
@@ -685,6 +754,12 @@ long that Postgres gives up keeping its log (512 MB here).
   recorder takes a fresh copy of the tables and reports a gap in the history.
 
 ## Not done, or not checked
+
+- **The public demo was never run behind a real Worker.** Everything in [Run it as a public demo](#run-it-as-a-public-demo)
+  was checked against the container itself on this PC, with `curl` and a headless browser: a changed `Host` with
+  `Sec-Fetch-Site: same-origin` (accepted), a changed `Host` without it (403), `CF-Connecting-IP` with
+  `BEHIND_PROXY`. How a Worker passes on headers and server-sent events, and how fast a sleeping Cloudflare
+  container wakes, are for whoever sets it up to see.
 
 - **The "how it works" page is small on a phone.** The whole diagram is shrunk to fit, down to half size, so its small print needs zooming in.
   A short window shrinks it a little too (not below 70%), so the news under it stays in view; `tools/fitcheck.mjs`
@@ -727,7 +802,7 @@ long that Postgres gives up keeping its log (512 MB here).
 | `tools/flowclip.mjs` | Records one demolished house and its Undo travelling the "how it works" page (`node tools/flowclip.mjs docs/flow.gif --mp4 docs/flow.mp4`; needs ffmpeg). `tools/encode.mjs` turns the frames into GIF and MP4 for both |
 | `tools/fitcheck.mjs` | Checks that the "how it works" page fits common windows, with its news in view and readable, and that the diagram keeps its size when the signs' live lines get longer (`node tools/fitcheck.mjs`) |
 | `tools/flowcheck.mjs` | Opens the town and the "how it works" page side by side and checks that real changes, a psql `DELETE`, Undo and Pause all show up on the diagram as they should (`node tools/flowcheck.mjs`; uses `docker compose exec` for psql, so add `--project` if the Compose name isn't `undo-town`) |
-| `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`) |
+| `tools/demostats.mjs` | Builds the one-container image and measures its startup and its memory idle and busy (`node tools/demostats.mjs`; saves `bench/results/demo.md`; with `--public`, as a website runs it, `demo-public.md`) |
 | `tools/freshcheck.mjs` | Checks the public demo's fresh starts and its dozing townsfolk in a headless browser (see [Fresh every half hour](#fresh-every-half-hour-asleep-when-nobody-watches)) |
 | `tools/basecheck.mjs` | Checks a town under its base path in a headless browser: disaster, Undo, the slider and both pages, with every request under the base (see [Under a base path](#under-a-base-path)) |
 | `tools/live.mjs` | Waits until a town just started answers 200 on `/healthz`; the two checks above start with it (tested by `tools/live_test.mjs`) |
@@ -742,7 +817,7 @@ with `TOWN_RATE=200 docker compose up` (in PowerShell: `$env:TOWN_RATE=200; dock
 The one-container image also takes `TOWN_RATE` (`docker run -e TOWN_RATE=5 ...`), and `PORT` for its front door
 (8080 unless set; publish the same port with `-p`). `PSQL_HINT` changes the psql command the page suggests.
 `PUBLIC_MODE`, `BEHIND_PROXY`, `STREAM_IDLE`, `RESET_EVERY`, `RESET_HISTORY_MB`, `IDLE_PAUSE` and `BASE_PATH` are for
-running it on a website: see [Public mode](#public-mode) and [Under a base path](#under-a-base-path).
+running it on a website: see [Run it as a public demo](#run-it-as-a-public-demo).
 
 ## Tests
 
@@ -779,3 +854,7 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 The crash test and the measurements are described in [Kill it, and measure it](#kill-it-and-measure-it).
 
 Everything used here and its licence is listed in [CREDITS.md](CREDITS.md).
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).
