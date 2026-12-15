@@ -459,9 +459,9 @@ main {
 .numbers dd { font-size: 20px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; min-width: 4.2ch; white-space: nowrap; }
 
 .try { font-size: 13px; color: #cdbccb; flex: 1 1 300px; }
-.fresh { font-size: 13px; color: #cdbccb; flex: 1 1 300px; margin: 0; }
-.fresh[hidden] { display: none; }
-.fresh[data-soon="true"] { color: var(--paper); font-weight: 600; }
+.reset-note { font-size: 13px; color: #cdbccb; flex: 1 1 300px; margin: 0; }
+.reset-note[hidden] { display: none; }
+.reset-note[data-soon="true"] { color: var(--paper); font-weight: 600; }
 .try code { white-space: nowrap; } /* a command is copied whole, so it is never broken in two */
 
 code {

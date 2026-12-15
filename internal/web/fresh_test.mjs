@@ -158,3 +158,19 @@ test('a page that is left while it asks waits before loading the fresh town', as
   await p.back();
   assert.equal(p.reloads, 1);
 });
+
+// The lists mark a change that just arrived with the class "fresh". The notice
+// once had that class too, so its pale small print was given to every new entry
+// in "What happened" and in a house's story.
+test("the notice's style isn't given to new entries in the lists", async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(new URL('./static/style.css', import.meta.url), 'utf8');
+  const html = await readFile(new URL('./static/index.html', import.meta.url), 'utf8');
+  const notice = /<p id="fresh"[^>]*class="([^"]*)"/.exec(html);
+  assert.ok(notice, 'the page has the notice');
+  for (const name of notice[1].split(/\s+/)) {
+    assert.notEqual(name, 'fresh', 'the notice shares its class with new list entries');
+  }
+  const bare = css.split('\n').filter((line) => /(^|[\s,>+~])\.fresh\b/.test(line));
+  assert.deepEqual(bare, [], 'a rule for .fresh alone also styles every new entry');
+});
