@@ -84,7 +84,9 @@ export function report(r) {
       'Public mode was on, so its limits applied. Idle was measured once the townsfolk had dozed off,',
       `${asleep} after the container went live with no page open. In the busy part each disaster and its Undo`,
       `came from one of ${r.busy.visitors} visitor addresses in turn (sent as CF-Connecting-IP), as strangers on a website would.`,
-      `The rate limits answered 429 ${r.busy.turnedAway} times; the script then waited as Retry-After said. Those aren't counted as failed.`);
+      r.busy.turnedAway
+        ? `The rate limits answered 429 ${r.busy.turnedAway} times; the script then waited as Retry-After said. Those aren't counted as failed.`
+        : 'That stayed under the rate limits: no request got a 429.');
   }
   if (r.processes?.length) {
     rows.push('', 'Resident memory per process at the end of the busy part (`ps`, shared pages counted in each):', '',

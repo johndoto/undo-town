@@ -72,3 +72,14 @@ test('each busy visitor has an address of its own, from the range kept for docum
   assert.notEqual(visitor(0), visitor(249));
   assert.equal(visitor(250), visitor(0), 'it goes round after 250');
 });
+
+test('a public run that was never turned away says so plainly', () => {
+  const md = report({
+    when: 'x', machine: 'm', image: 'i', imageMiB: 1, limits: 'l', env: ['PUBLIC_MODE=1'], public: true,
+    starts: [{ live: 1, first503: 1, said: 1 }],
+    idle: { seconds: 1, mem: summary([1]), cpu: summary([1]), asleepAfter: 62_000 },
+    busy: { seconds: 1, mem: summary([1]), cpu: summary([1]), streams: 5, disasters: 1, undos: 1, rewinds: 1, errors: 0, turnedAway: 0, visitors: 1 },
+  });
+  assert.ok(md.includes('no request got a 429'), md);
+  assert.ok(md.includes('62 s after'), md);
+});
