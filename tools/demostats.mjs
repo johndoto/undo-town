@@ -4,7 +4,13 @@
 //
 //   node tools/demostats.mjs [--out bench/results] [--runs 3] [--idle 60] [--busy 60]
 //                            [--port 8080] [--image undo-town-demo] [--no-build]
-//                            [--machine "a Windows desktop PC"]
+//                            [--machine "a Windows desktop PC"] [--public]
+//
+// --public starts the container as a website would, with -e PUBLIC_MODE=1
+// -e BEHIND_PROXY=1, and saves demo-public.md and .json instead. Idle then waits
+// until the townsfolk have dozed off (no page open), and in the busy part the
+// disasters come from many visitor addresses (CF-Connecting-IP); a 429 from the
+// rate limits is counted and waited out, not taken for a failure.
 //
 // It builds the image (unless --no-build), then starts a new container named
 // undo-town-demostats once per run, so each start copies the baked town as a
@@ -17,7 +23,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { summary, newestMistake, report, cgroup, cpuShare } from './demostats-lib.mjs';
+import { summary, newestMistake, report, cgroup, cpuShare, visitor } from './demostats-lib.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,6 +37,9 @@ const port = opt('port', '8080');
 const image = opt('image', 'undo-town-demo');
 const machine = opt('machine', process.platform === 'win32' ? 'a Windows desktop PC' : `a ${process.platform} machine`);
 const name = 'undo-town-demostats';
+const isPublic = args.includes('--public');
+const env = isPublic ? ['PUBLIC_MODE=1', 'BEHIND_PROXY=1'] : [];
+const file = isPublic ? 'demo-public' : 'demo';
 const limits = ['--memory', '1g', '--cpus', '0.25'];
 const base = `http://127.0.0.1:${port}`;
 
@@ -57,7 +66,7 @@ async function answers() {
 // coldStart starts a new container and times its /healthz from `docker start`.
 async function coldStart() {
   removeOurs();
-  docker('create', '--name', name, ...limits, '-p', `127.0.0.1:${port}:${port}`, image);
+  docker('create', '--name', name, ...limits, ...env.flatMap((e) => ['-e', e]), '-p', `127.0.0.1:${port}:${port}`, image);
   const t0 = performance.now();
   const started = new Promise((resolve, reject) => {
     spawn('docker', ['start', name], { stdio: 'ignore' }).on('exit', (code) => (code ? reject(new Error(`docker start: ${code}`)) : resolve()));
@@ -125,15 +134,39 @@ async function getJSON(path) {
   return res.json();
 }
 
-async function post(path) {
-  const res = await fetch(base + path, { method: 'POST', headers: { Origin: base }, signal: AbortSignal.timeout(90_000) });
-  await res.text();
-  if (!res.ok) throw new Error(`${path}: ${res.status}`);
+// post presses something as visitor `who`. In a public run a 429 is counted in
+// n.turnedAway and waited out as Retry-After says, then it tries again.
+async function post(path, who, n) {
+  const headers = { Origin: base };
+  if (isPublic) headers['CF-Connecting-IP'] = visitor(who);
+  for (;;) {
+    const res = await fetch(base + path, { method: 'POST', headers, signal: AbortSignal.timeout(90_000) });
+    await res.text();
+    if (res.status === 429 && isPublic) {
+      n.turnedAway++;
+      await sleep(1000 * (Number(res.headers.get('Retry-After')) || 1));
+      continue;
+    }
+    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    return;
+  }
+}
+
+// untilAsleep waits until the townsfolk have dozed off by themselves, and says
+// how long that took.
+async function untilAsleep(limitMs) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < limitMs) {
+    if ((await getJSON('/api/townsfolk')).asleep) return performance.now() - t0;
+    await sleep(1000);
+  }
+  throw new Error('the townsfolk never dozed off');
 }
 
 // busy keeps the town busy until `until`, the way visitors would.
 async function busy(until, streams) {
-  const n = { disasters: 0, undos: 0, rewinds: 0, errors: 0, streams };
+  const n = { disasters: 0, undos: 0, rewinds: 0, errors: 0, streams, turnedAway: 0, visitors: 0 };
+  const who = new Set();
   const stop = new AbortController();
   const open = Array.from({ length: streams }, async () => {
     try {
@@ -147,7 +180,8 @@ async function busy(until, streams) {
   const strikes = (async () => {
     for (let i = 0; Date.now() < until; i++) {
       try {
-        await post(`/api/disasters/${disasters[i % disasters.length]}`);
+        who.add(visitor(i));
+        await post(`/api/disasters/${disasters[i % disasters.length]}`, i, n);
         n.disasters++;
         let seq = 0;
         for (let tries = 0; !seq && tries < 50; tries++) {
@@ -156,7 +190,7 @@ async function busy(until, streams) {
         }
         if (!seq) throw new Error('the disaster never showed up in the history');
         seen = seq;
-        await post(`/api/undo/${seq}`);
+        await post(`/api/undo/${seq}`, i, n);
         n.undos++;
       } catch (err) {
         n.errors++;
@@ -183,6 +217,8 @@ async function busy(until, streams) {
   const procs = processes();
   stop.abort();
   await Promise.all(open);
+  if (isPublic) n.visitors = who.size;
+  else delete n.turnedAway, delete n.visitors;
   return { ...n, ...stats, procs };
 }
 
@@ -199,9 +235,15 @@ try {
     log(`cold start ${i}: 503 after ${s.first503} ms, live after ${s.live} ms (supervisor: ${s.said} ms)`);
     starts.push(s);
   }
+  let asleepAfter;
+  if (isPublic) {
+    log('waiting for the townsfolk to doze off, with no page open');
+    asleepAfter = await untilAsleep(180_000);
+    log(`asleep after ${(asleepAfter / 1000).toFixed(0)} s`);
+  }
   log(`idle for ${idleFor} s (10 s to settle first)`);
   await sleep(10_000);
-  const idle = { seconds: idleFor, ...(await sample(Date.now() + idleFor * 1000)) };
+  const idle = { seconds: idleFor, ...(await sample(Date.now() + idleFor * 1000)), asleepAfter };
   log(`idle memory: median ${idle.mem.median.toFixed(1)} MiB, highest ${idle.mem.max.toFixed(1)} MiB`);
   log(`busy for ${busyFor} s`);
   const b = await busy(Date.now() + busyFor * 1000, 5);
@@ -213,15 +255,17 @@ try {
     image,
     imageMiB: Number(docker('image', 'inspect', '-f', '{{.Size}}', image)) / 1024 ** 2,
     limits: limits.join(' '),
+    env,
+    public: isPublic,
     starts,
     idle,
     busy: { seconds: busyFor, ...busyPart },
     processes: procs,
   };
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'demo.json'), JSON.stringify(result, null, 2) + '\n');
-  writeFileSync(join(out, 'demo.md'), report(result));
-  log(`saved ${join(out, 'demo.md')} and demo.json`);
+  writeFileSync(join(out, `${file}.json`), JSON.stringify(result, null, 2) + '\n');
+  writeFileSync(join(out, `${file}.md`), report(result));
+  log(`saved ${join(out, `${file}.md`)} and ${file}.json`);
   if (b.errors) process.exitCode = 1;
 } catch (err) {
   console.error(err.message);

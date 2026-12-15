@@ -1,7 +1,7 @@
 // node --test tools/demostats_test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summary, newestMistake, report, cgroup, cpuShare } from './demostats-lib.mjs';
+import { summary, newestMistake, report, cgroup, cpuShare, visitor } from './demostats-lib.mjs';
 
 test('a summary has the median, the highest and how many', () => {
   assert.deepEqual(summary([3, 1, 2]), { n: 3, median: 2, max: 3, min: 1 });
@@ -49,4 +49,26 @@ test('cgroup files give CPU time and memory the way docker stats counts it', () 
   assert.equal(c.memMiB, (130281472 - 60000000) / 1024 ** 2);
   // CPU between two readings, as a share of one CPU
   assert.equal(cpuShare({ cpuUsec: 1_000_000, at: 0 }, { cpuUsec: 1_500_000, at: 2000 }), 25);
+});
+
+test('a public run says so, and how often the rate limits turned visitors away', () => {
+  const md = report({
+    when: '2026-12-14T16:00:00Z', machine: 'Docker 29 on a Windows desktop PC', image: 'undo-town-demo', imageMiB: 300,
+    limits: '--memory 1g --cpus 0.25', env: ['PUBLIC_MODE=1', 'BEHIND_PROXY=1'], public: true,
+    starts: [{ live: 1400, first503: 300, said: 1200 }],
+    idle: { seconds: 60, mem: summary([50, 52]), cpu: summary([0.1, 0.2]) },
+    busy: { seconds: 60, mem: summary([150, 170]), cpu: summary([20, 25]), streams: 5, disasters: 10, undos: 10, rewinds: 300, errors: 0, turnedAway: 7, visitors: 40 },
+    processes: [],
+  });
+  for (const want of ['-e PUBLIC_MODE=1 -e BEHIND_PROXY=1', 'asleep', '429', '7', '40 visitor addresses']) {
+    assert.ok(md.includes(want), `report lacks ${want}:\n${md}`);
+  }
+  assert.ok(!md.includes('at their usual pace'), 'in public mode nobody watching means the townsfolk doze');
+});
+
+test('each busy visitor has an address of its own, from the range kept for documentation', () => {
+  assert.equal(visitor(0), '203.0.113.1');
+  assert.equal(visitor(1), '203.0.113.2');
+  assert.notEqual(visitor(0), visitor(249));
+  assert.equal(visitor(250), visitor(0), 'it goes round after 250');
 });

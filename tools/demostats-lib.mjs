@@ -25,8 +25,20 @@ const mib = (x) => (Number.isFinite(x) ? `${Math.round(x)} MiB` : 'n/a');
 const pct = (x) => (Number.isFinite(x) ? `${x.toFixed(1)}%` : 'n/a');
 const secs = (ms) => (Number.isFinite(ms) ? `${(ms / 1000).toFixed(2)} s` : 'n/a');
 
+// visitor gives busy visitor number i an address of its own, sent as
+// CF-Connecting-IP in a public run (with BEHIND_PROXY=1), so that each counts as
+// somebody else, as on a real website. 203.0.113.0/24 is kept for documentation
+// (RFC 5737), so it can't be anybody real.
+export function visitor(i) {
+  return `203.0.113.${(i % 250) + 1}`;
+}
+
 // report turns one run's figures into Markdown.
 export function report(r) {
+  const env = (r.env ?? []).map((e) => `-e ${e} `).join('');
+  const idleWhat = r.public
+    ? 'nobody watching, so the townsfolk are asleep'
+    : 'the townsfolk at their usual pace, nobody watching';
   const live = summary(r.starts.map((s) => s.live));
   const first = summary(r.starts.map((s) => s.first503));
   const said = summary(r.starts.map((s) => s.said));
@@ -34,7 +46,7 @@ export function report(r) {
     `# The town in one container: startup and memory`,
     '',
     `Measured by \`node tools/demostats.mjs\` on ${r.when}, on ${r.machine}.`,
-    `Image \`${r.image}\` (${mib(r.imageMiB)} unpacked), started with \`docker run ${r.limits} -p ...\` and nothing else.`,
+    `Image \`${r.image}\` (${mib(r.imageMiB)} unpacked), started with \`docker run ${r.limits} ${env}-p ...\` and nothing else.`,
     '',
     '## Startup',
     '',
@@ -59,13 +71,21 @@ export function report(r) {
     '',
     '| | samples | median | highest | peak | CPU median | CPU highest |',
     '|---|---|---|---|---|---|---|',
-    `| Idle memory: the townsfolk at their usual pace, nobody watching (${r.idle.seconds} s) | ${r.idle.mem.n} | ${mib(r.idle.mem.median)} | ${mib(r.idle.mem.max)} | ${mib(r.idle.peakMiB)} | ${pct(r.idle.cpu.median)} | ${pct(r.idle.cpu.max)} |`,
+    `| Idle memory: ${idleWhat} (${r.idle.seconds} s) | ${r.idle.mem.n} | ${mib(r.idle.mem.median)} | ${mib(r.idle.mem.max)} | ${mib(r.idle.peakMiB)} | ${pct(r.idle.cpu.median)} | ${pct(r.idle.cpu.max)} |`,
     `| Busy memory: visitors at work (${r.busy.seconds} s) | ${r.busy.mem.n} | ${mib(r.busy.mem.median)} | ${mib(r.busy.mem.max)} | ${mib(r.busy.peakMiB)} | ${pct(r.busy.cpu.median)} | ${pct(r.busy.cpu.max)} |`,
     '',
     `"Busy" means ${r.busy.streams} live streams open (as ${r.busy.streams} open pages), a disaster and its Undo one after the other`,
     `without a pause (${r.busy.disasters} disasters and ${r.busy.undos} undos), and two visitors dragging the slider without a pause`,
     `(${r.busy.rewinds} past towns rebuilt), all at once. Requests that failed: ${r.busy.errors}.`,
   ];
+  if (r.public) {
+    const asleep = Number.isFinite(r.idle.asleepAfter) ? `${Math.round(r.idle.asleepAfter / 1000)} s` : 'a while';
+    rows.push('',
+      'Public mode was on, so its limits applied. Idle was measured once the townsfolk had dozed off,',
+      `${asleep} after the container went live with no page open. In the busy part each disaster and its Undo`,
+      `came from one of ${r.busy.visitors} visitor addresses in turn (sent as CF-Connecting-IP), as strangers on a website would.`,
+      `The rate limits answered 429 ${r.busy.turnedAway} times; the script then waited as Retry-After said. Those aren't counted as failed.`);
+  }
   if (r.processes?.length) {
     rows.push('', 'Resident memory per process at the end of the busy part (`ps`, shared pages counted in each):', '',
       '| RSS | process |', '|---|---|', ...r.processes.map((p) => `| ${mib(p.rss)} | ${p.what} |`));
