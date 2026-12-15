@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+dist/
+# Copied in by scripts/copy-media.mjs
+public/_town/undo.mp4
+public/_town/oops.png
+public/_town/icon.svg
+# Made by wrangler types (npm run typecheck)
+worker-configuration.d.ts
