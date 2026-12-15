@@ -778,6 +778,9 @@ long that Postgres gives up keeping its log (512 MB here).
 - **The diagram in [How the data flows](#how-the-data-flows) was never drawn to check it.** It uses only ordinary
   Mermaid flowchart syntax, which GitHub draws, but no Mermaid was at hand while building.
 - **The half-written records in the crash test are made by the test,** because a `SIGKILL` almost never lands inside a write.
+- **The crash test and the big measurements were run once, on 13 December 2026,** and not again since. The recorder
+  and the history files haven't changed since then; the pages, undo, the pause button and the one-container image
+  have. The one-container figures were measured on the final image.
 - **Small things:** after a big table restore the undo bar can wrap to three lines, and while you look at the past, an
   "Undone" label in the list describes today, not that moment.
 
