@@ -42,7 +42,9 @@ with no secrets: the workflow runs the Worker and the real container on Linux, w
 disaster through the Worker.
 
 The deploy job reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the GitHub environment
-`production`, which only `main` may use. Afterwards it checks the live site without waking it.
+`production`, which only `main` may use. Afterwards it checks the live site without waking it. Cloudflare's
+bot protection may challenge GitHub's runners instead of letting the check through; the check then says so
+and passes (`--allow-challenge`), and the deploy still counts.
 
 **By hand**, from this folder, with Docker running:
 
